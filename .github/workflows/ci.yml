@@ -15,6 +15,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtest-dev bear clang-tidy clang-format cppcheck
+          
+      - name: Show tool versions
+        run: | 
+          clang-format --version
+          clang-tidy --version
+          cppcheck --version
+          gcc -version
 
       - name: Lint and build
         run: make build-check
