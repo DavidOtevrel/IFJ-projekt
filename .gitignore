@@ -1,55 +1,32 @@
-# Prerequisites
-*.d
+# gcc build directory
+build/
 
-# Object files
+# object files
 *.o
-*.ko
-*.obj
-*.elf
-
-# Linker output
-*.ilk
-*.map
-*.exp
-
-# Precompiled Headers
+# dependency lists (-MMD / -MD flags)
+*.d
+# precompiled header file
 *.gch
-*.pch
 
-# Libraries
-*.lib
-*.a
-*.la
-*.lo
+# generated compile DB for clang-tidy
+compile_commands.json
 
-# Shared objects (inc. Windows DLLs)
-*.dll
-*.so
-*.so.*
-*.dylib
+# vscode cache
+.vscode/
 
-# Executables
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
-*.hex
-
-# Debug files
+# ------------------------------------------
+# OS specific junk
+# ------------------------------------------
+# macOS
+.DS_Store
 *.dSYM/
-*.su
-*.idb
-*.pdb
+.LSOverride
+._*
 
-# Kernel Module Compile Results
-*.mod*
-*.cmd
-.tmp_versions/
-modules.order
-Module.symvers
-Mkfile.old
-dkms.conf
+# Windows
+Thumbs.db
+[Dd]esktop.ini
 
-# debug information files
-*.dwo
+# Linux
+*~
+.directory
