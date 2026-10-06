@@ -1,21 +1,45 @@
+#C
 CC	:= gcc
 STD	:= c99
-CFLAGS	:= -Wall -Wextra
+CFLAGS	:= -std=$(STD) -Wall -Wextra
 
 TARGET	:= build/app
 SRCS	:= $(wildcard src/*.c)
 HDRS	:= $(wildcard src/*.h)
-DB		:= compile_commands.json
 
+OBJ_DIR   := build/obj
+OBJS      := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS))
+
+DB		:= compile_commands.json
 TOOLS := bear clang-tidy clang-format cppcheck
 
-.PHONY: build format check build-check clean .check-tools
+#C++ (google tests)
+CXX	:= g++
+CXXFLAGS := -std=c++17 -Wall -Wextra
 
-#TODO: make this depend on .o files if compilation slows down, so only the changes compile again
-build:
-	@mkdir -p $(dir $(TARGET))
-	$(CC) -std=$(STD) $(CFLAGS) $(SRCS) -o $(TARGET)
+LIB_OBJS  := $(filter-out $(OBJ_DIR)/main.o,$(OBJS))
 
+TEST_SRCS := $(wildcard tests/*.cpp)
+TEST_BIN  := build/tests
+GTEST_LIBS := -lgtest -lgtest_main -pthread
+
+.PHONY: build format check build-check clean .check-tools test
+
+
+# creates .o files into /build/obj
+$(OBJ_DIR)/%.o: src/%.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# links all .o files into app binary
+$(TARGET): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(OBJS) -o $@
+
+
+build: $(TARGET)
+
+# checks if all needed tools are installed
 .check-tools:
 	@for tool in $(TOOLS); do \
 		if ! which $$tool > /dev/null 2>&1; then \
@@ -28,11 +52,13 @@ build:
 # TODO: this compiles twice during build-check (once for bear, secondly for the build target)
 $(DB): $(SRCS) $(HDRS) | .check-tools
 	@$(MAKE) clean
-	bear -- $(CC) -std=$(STD) $(CFLAGS) -fsyntax-only $(SRCS)
+	bear -- $(CC) $(CFLAGS) -fsyntax-only $(SRCS)
 
+# forcefully formats with clang-format
 format: | .check-tools
 	clang-format -i -Werror $(SRCS) $(HDRS)
 
+# checks with all tools (no writes)
 check: $(DB) | .check-tools
 	clang-format --dry-run -Werror $(SRCS) $(HDRS)
 	cppcheck --enable=warning,style,performance,portability --std=$(STD) --error-exitcode=1 --quiet src
@@ -40,5 +66,18 @@ check: $(DB) | .check-tools
 
 build-check: check build
 
+
+# tests
+# links all objects (except main) to gtest source files (that are #include-d) and compiles with g++
+$(TEST_BIN): $(LIB_OBJS) $(TEST_SRCS) $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -Isrc $(TEST_SRCS) $(LIB_OBJS) $(GTEST_LIBS) -o $@
+
+# compiles and runs tests
+test: $(TEST_BIN)
+	./$(TEST_BIN)
+
+
+# deletes all build files
 clean:
-	@rm -rf $(dir $(TARGET)) $(DB)
+	@rm -rf build $(DB)
