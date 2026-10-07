@@ -111,12 +111,7 @@ int divide(int dividend, int divisor, int *rem) {
 # Git
 - dělejte pro jakoukoliv funkční část nové branche
     - s každým .c/.h by měl být i test
-- pro merge do mainu musíte založit PR, po submitnutí se automaticky spouští testy.
-    - pokud projdou testy, bude zatím potřeba aby kdokoliv z nás PR zkontroloval, a až potom se může mergenout do mainu
-    - až si budu 100% jistý že děláme správné automatické testy, asi tohle přeskočíme
-- můžete mít otevřený pull request a při každém pushi do vašeho branche se PR aktualizuje
-    - pokud třeba máte feature, kterou jste už chtěli mergenout, ale neprochází testy, nemusíte při pokusech o fix dělat nový PR
-    - stačí ve vašem branchi jen commit + push (testy nad PR se spustí znovu)
+- pro merge vašeho branche do mainu musíte založit PR
 
 ## Basic commandy
 ```bash
@@ -140,13 +135,19 @@ git commit -m "fix: fixed typo"
 git push origin new-feature
 ```
 
-## Otevření PR
+## PR
 1. po tom co uděláte push do svého branche, jděte na github a měla by na vrchu vyskočit zpráva "new-feature had recent pushes ...", klikněte na zelené "Compare and pull request"
 2. ujistěte se že je správně nastavený target "main <- new-feature"
 3. napište popis
 4. "Create pull request"
 
-- následně by se měly spustit testy, a jestli projdou, můž
+- následně by se měly spustit testy a jestli všechny projdou, dá se mergenout
+    - zatím bude třeba code review od jednoho z nás, ale jestli si budeme jisti, že testujeme správně, budete to moct udělat rovnou vy
+- vždy vyberte možnost "Squash and merge"!
+    - spojí to všechny vaše commity do jednoho, ať v historii mainu není bordel typu "fix: fixed typo", ale jen důležité změny
+- můžete mít otevřený pull request a při každém pushi do vašeho branche se PR aktualizuje
+    - pokud třeba máte feature, kterou jste už chtěli mergenout, ale neprochází testy, nemusíte při pokusech o fix dělat nový PR
+    - stačí ve vašem branchi jen commit + push (testy nad PR se spustí znovu)
 
 ## Rebase vašeho branche při změnách mainu
 - pokud máte rozdělaný branch a main získá nějaké změny, měli byste si je pullnout a udělat rebase vašeho branche
