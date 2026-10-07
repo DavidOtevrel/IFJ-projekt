@@ -7,4 +7,4 @@ extern "C" {
 // #include "error.h"
 }
 
-TEST(Sanity, TestRunnerWorks) { EXPECT_EQ(1 + 1, 2); }
+TEST(Sanity, TestRunnerWorks) { EXPECT_EQ(1 + 1, 3); }
