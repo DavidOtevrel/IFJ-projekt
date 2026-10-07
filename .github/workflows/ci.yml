@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev clang-tidy clang-format cppcheck
+
+      - name: Show tool versions
+        run: | 
+          clang-format --version
+          clang-tidy --version
+          cppcheck --version
+          gcc --version
+
+      - name: Lint and build
+        run: make build-check
+
+      - name: Test
+        run: make test
