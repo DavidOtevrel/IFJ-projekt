@@ -112,8 +112,11 @@ int divide(int dividend, int divisor, int *rem) {
 - dělejte pro jakoukoliv funkční část nové branche
     - s každým .c/.h by měl být i test
 - pro merge do mainu musíte založit PR, po submitnutí se automaticky spouští testy.
-    - pokud projdou testy, bude zatím potřeba aby kdokoliv z nás PR zkontroloval, a až potom se může mergene do mainu
+    - pokud projdou testy, bude zatím potřeba aby kdokoliv z nás PR zkontroloval, a až potom se může mergenout do mainu
     - až si budu 100% jistý že děláme správné automatické testy, asi tohle přeskočíme
+- můžete mít otevřený pull request a při každém pushi do vašeho branche se PR aktualizuje
+    - pokud třeba máte feature, kterou jste už chtěli mergenout, ale neprochází testy, nemusíte při pokusech o fix dělat nový PR
+    - stačí ve vašem branchi jen commit + push (testy nad PR se spustí znovu)
 
 ## Basic commandy
 ```bash
