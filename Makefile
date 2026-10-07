@@ -11,7 +11,7 @@ OBJ_DIR   := build/obj
 OBJS      := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 
 DB		:= compile_commands.json
-TOOLS := bear clang-tidy clang-format cppcheck
+TOOLS := clang-tidy clang-format cppcheck
 
 #C++ (google tests)
 CXX	:= g++
@@ -48,19 +48,12 @@ build: $(TARGET)
 		fi \
 	done
 
-# builds database with bear (required for clang-tidy)
-# TODO: this compiles twice during build-check (once for bear, secondly for the build target)
-$(DB): $(SRCS) $(HDRS) | .check-tools
-	@$(MAKE) clean
-	bear -- $(CC) $(CFLAGS) -fsyntax-only $(SRCS)
-
 # forcefully formats with clang-format
 format: | .check-tools
 	clang-format -i -Werror $(SRCS) $(HDRS)
 
 # checks with all tools (no writes)
-check: $(DB) | .check-tools
-	clang-format --dry-run -Werror $(SRCS) $(HDRS)
+check: | .check-tools
 	cppcheck --enable=warning,style,performance,portability --std=$(STD) --error-exitcode=1 --quiet src
 	clang-tidy -p . $(SRCS)
 

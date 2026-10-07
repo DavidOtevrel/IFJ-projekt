@@ -32,6 +32,7 @@ Suppressed n warnings (n in non-user code).
 
 ### clang-format
 - kontroluje např. odsazení, závorkování, atd.
+- pokud máte C/C++ vscode extension od microsoftu, tak se vám to bude formátovat automaticky při uložení :)
 - preset google
 - můžete si pohrát s nastavením tady: https://clang-format-configurator.site/
 

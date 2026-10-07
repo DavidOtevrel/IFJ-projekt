@@ -7,14 +7,14 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtest-dev bear clang-tidy clang-format cppcheck
+          sudo apt-get install -y libgtest-dev clang-tidy clang-format cppcheck
 
       - name: Show tool versions
         run: | 
