@@ -8,9 +8,6 @@ build/
 # precompiled header file
 *.gch
 
-# generated compile DB for clang-tidy
-compile_commands.json
-
 # vscode cache
 .vscode/
 

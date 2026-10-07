@@ -10,7 +10,6 @@ HDRS	:= $(wildcard src/*.h)
 OBJ_DIR   := build/obj
 OBJS      := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 
-DB		:= compile_commands.json
 TOOLS := clang-tidy clang-format cppcheck
 
 #C++ (google tests)
@@ -55,7 +54,7 @@ format: | .check-tools
 # checks with all tools (no writes)
 check: | .check-tools
 	cppcheck --enable=warning,style,performance,portability --std=$(STD) --error-exitcode=1 --quiet src
-	clang-tidy -p . $(SRCS)
+	clang-tidy $(SRCS) -- $(CFLAGS) -Isrc
 
 build-check: check build
 
@@ -73,4 +72,4 @@ test: $(TEST_BIN)
 
 # deletes all build files
 clean:
-	@rm -rf build $(DB)
+	@rm -rf build
