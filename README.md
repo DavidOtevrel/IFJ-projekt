@@ -6,17 +6,17 @@ Jestli toto kontroluje v historii repa nějaký zaměstnanec VUT, tak pardon za 
 # Rozdělení
 | Část | Človíček |
 | :--- | :--- |
-| Lexer | Johana |
+| Lexer, LL Parser | Johana |
 | Parser | Arný |
 | Generátor kódu | Jana |
-| Symtable, git | David |
+| Symtable, sémantika příkazů, git | David |
 
 
 # Tooly pro kompilaci
 V makefilu se používá pár toolů, které si musíte sami stáhnout:
 ```bash
 # debian/ubuntu
-sudo apt install clang-tidy clang-format cppcheck
+sudo apt install gcc g++ make clang-tidy clang-format cppcheck libgtest-dev
 ```
 
 ### clang-tidy
@@ -29,7 +29,7 @@ Suppressed n warnings (n in non-user code).
 
 ### clang-format
 - kontroluje např. odsazení, závorkování, atd.
-- pokud máte C/C++ vscode extension od microsoftu, tak se vám to bude formátovat automaticky při uložení :)
+- pokud máte C/C++ vscode extension od microsoftu, tak se vám to může formátovat automaticky při uložení (podle nastavení)
 - preset google
 - můžete si pohrát s nastavením tady: https://clang-format-configurator.site/
 
@@ -43,7 +43,7 @@ Suppressed n warnings (n in non-user code).
 | :--- | :--- |
 | build | zkompiluje C |
 | format | přeformátuje C pomocí clang-format |
-| check | zkontroluje C pomocí clang-tidy a cppcheck, nic nepřepisuje a jen varuje |
+| check | zkontroluje C pomocí clang-tidy a cppcheck, nic nepřepisuje |
 | build-check | build + check |
 | test | build + zkompiluje C++ gtesty + spustí gtesty |
 | clean | smaže vše vygenerované kompilací |
@@ -62,7 +62,7 @@ Prosím používejte Javadoc styl komentování, je to hezu a bude se z toho př
 | @file | pojmenování souboru (píše se úplně navrch) |
 | @author | jméno autora souboru (může být několik) |
 | @brief | popis v jedné větě |
-| @param[in, out] | jméno parametru a co je zač |
+| @param[in,out] | jméno parametru a co je zač |
 | @return | popis co se vrací (normálně i při chybě) |
 
 ### Příklad
@@ -81,10 +81,10 @@ Prosím používejte Javadoc styl komentování, je to hezu a bude se z toho př
 this multi-line comment wont be read by doxygen
 */
 
-typedef struct {
+typedef struct Node{
    int val; /**< value the node holds */
-   Node* next; /**< pointer to next node */
-   Node* prev; /**< pointer to previous node */
+   node_t* next; /**< pointer to next node */
+   node_t* prev; /**< pointer to previous node */
 } node_t;
 
 /**
@@ -152,7 +152,7 @@ PR 4: Integrace do zbytku compileru
 git checkout main
 git pull origin main
 
-# 3. Vytvoření a přepnutí na nový branch
+# 2. Vytvoření a přepnutí na nový branch
 git checkout -b your-new-branch
 ```
 
