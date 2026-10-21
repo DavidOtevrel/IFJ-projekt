@@ -11,7 +11,7 @@
  * Stav implementace:
  *   krok 1: bile znaky, EOF, jednoznakove tokeny - DONE
  *   krok 2: dvouznakove operatory (== != <= >=) - DONE
- *   krok 3: identifikatory, klicova slova, @main
+ *   krok 3: identifikatory, klicova slova, @main - DONE
  *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString)
  *   krok 5: retezce (jednoradkove i viceradkove)
  *   krok 6: komentare (radkove a vnorene bloky)
@@ -24,6 +24,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* HELPER FUNCTIONS */
 
@@ -91,6 +92,13 @@ static void lex_error(const char *msg)
     exit(ERR_LEXICAL);
 }
 
+/** @brief Prints an out-of-memory error to stderr and exits with ERR_INTERNAL (99). */
+static void internal_error(void)
+{
+    fprintf(stderr, "Internal compiler error: Out of memory\n");
+    exit(ERR_INTERNAL);
+}
+
 /** @brief Creates a token of the given type on the current line, other fields get default values */
 static Token make_token(TokenType type)
 {
@@ -100,6 +108,169 @@ static Token make_token(TokenType type)
     t.value.i = 0;
     t.str = NULL;
     return t;
+}
+
+/* CHARACTER CLASSIFICATION (ASCII, locale independent) */
+
+/** @brief Checks if c is a decimal digit. */
+static int is_digit(int c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/** @brief Checks if c can start an identifier (letter or '_') */
+static int is_id_start(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+/** @brief Checks if c can be part of an identifier (letter, digit or '_') */
+static int is_id_char(int c)
+{
+    return is_id_start(c) || is_digit(c);
+}
+
+/* GROWING BUFFER FOR LEXEME TEXT (IDENTIFIER, STRING) */
+
+/** @brief Growing text buffer for lexemes. */
+typedef struct 
+{
+    char *data; /**< text, always null-terminated */
+    size_t len; /**< current length */
+    size_t cap; /**< allocated size */
+} Buffer;
+
+/** @brief Initializes the buffer with a capacity of 16 */
+static void buf_init(Buffer *b)
+{
+    b->cap = 16;
+    b->len = 0;
+    b->data = malloc(b->cap);
+    if (b->data == NULL)
+    {
+        internal_error();
+    }
+    b->data[0] = '\0';
+}
+
+/** @brief Appends a character to the buffer, growing it when needed */
+static void buf_push(Buffer *b, char c)
+{
+    if (b->len + 1 >= b->cap) // space for the character and the null terminator
+    {
+        size_t new_cap = b->cap * 2;
+        char *tmp = realloc(b->data, new_cap);
+        if (tmp == NULL)
+        {
+            free(b->data);
+            internal_error();
+        }
+        b->data = tmp;
+        b->cap = new_cap;
+    }
+    b->data[b->len++] = c;
+    b->data[b->len] = '\0';
+}
+
+/* IDENTIFIERS, KEYWORDS, @main */
+
+static const struct 
+{
+    const char *name;
+    TokenType type;
+} keywords[] = {
+    {"def", TOKEN_KW_DEF},
+    {"do", TOKEN_KW_DO},
+    {"else", TOKEN_KW_ELSE},
+    {"if", TOKEN_KW_IF},
+    {"import", TOKEN_KW_IMPORT},
+    {"return", TOKEN_KW_RETURN},
+    {"then", TOKEN_KW_THEN},
+    {"val", TOKEN_KW_VAL},
+    {"var", TOKEN_KW_VAR},
+    {"while", TOKEN_KW_WHILE},
+    {"Int", TOKEN_KW_INT},
+    {"Double", TOKEN_KW_DOUBLE},
+    {"String", TOKEN_KW_STRING},
+    {"Unit", TOKEN_KW_UNIT},
+};
+
+/**
+ * @brief Reads an identifier or a keyword (case-sensitive)
+ * 
+ * The character that ends the word is pushed back.
+ * 
+ * @param[in] in source file
+ * @param[in] first first character, already read
+ * 
+ * @return keyword token, or TOKEN_IDENTIFIER (name in str, freed by free_token)
+ */
+static Token read_word(FILE *in, int first)
+{
+    Buffer b;
+    buf_init(&b);
+    buf_push(&b, (char)first);
+
+    int c = next_char(in);
+    while (c != EOF && is_id_char(c))
+    {
+        buf_push(&b,(char)c);
+        c = next_char(in);
+    }
+    unget_char(c, in);
+
+    // standalone '_' is not an identifier (used only in extensions)
+    if (b.len == 1 && b.data[0] == '_')
+    {
+        free(b.data);
+        lex_error("standalone '_' is not a valid identifier");
+    }
+
+    // is it a keyword
+    size_t count = sizeof(keywords) / sizeof(keywords[0]);
+    for (size_t i = 0; i < count; i++)
+    {
+    
+        if (strcmp(b.data, keywords[i].name) == 0)
+        {
+            free(b.data);
+            return make_token(keywords[i].type);
+        }
+        
+    }
+    Token t = make_token(TOKEN_IDENTIFIER);
+    t.str = b.data; // memory ownership is transferred to the token; freed by free_token
+    return t;
+}
+
+/**
+ * @brief Reads the rest of the '\@main' annotation ('@' is already read)
+ * 
+ * 'main' must follow immediately and no identifier character may follow it ('@mainx' is an error)
+ * 
+ * @param[in] in source file
+ * 
+ * @return TOKEN_AT_MAIN
+ */
+static Token read_at_main(FILE *in)
+{
+    const char *expected = "main";
+    for (const char *p = expected; *p != '\0'; p++)
+    {
+        int c = next_char(in);
+        if (c != *p)
+        {
+            lex_error("'@' must be immediately followed by 'main'");
+        }
+    }
+
+    int c = next_char(in);
+    if (c != EOF && is_id_char(c))
+    {
+        lex_error("identifier cannot continue after '@main'");
+    }
+    unget_char(c, in);
+    return make_token(TOKEN_AT_MAIN);
 }
 
 /**
@@ -150,9 +321,16 @@ Token get_token(FILE *input, EOLRule rule)
         c = next_char(input);
     }
 
+    if (is_id_start(c))
+    {
+        return read_word(input, c);
+    }
+
     switch (c)
     {
         case EOF: return make_token(TOKEN_EOF);
+
+        case '@': return read_at_main(input);
 
         // single-character tokens
         case '(': return make_token(TOKEN_LPAR);
