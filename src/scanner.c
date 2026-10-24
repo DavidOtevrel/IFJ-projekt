@@ -12,7 +12,7 @@
  *   krok 1: bile znaky, EOF, jednoznakove tokeny - DONE
  *   krok 2: dvouznakove operatory (== != <= >=) - DONE
  *   krok 3: identifikatory, klicova slova, @main - DONE
- *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString)
+ *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString) - DONE
  *   krok 5: retezce (jednoradkove i viceradkove)
  *   krok 6: komentare (radkove a vnorene bloky)
  *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT)
@@ -83,6 +83,14 @@ static void unget_char(int c, FILE *in)
     }
     assert(pushback_count < PUSHBACK_MAX);
     pushback[pushback_count++] = c;
+}
+
+/** @brief Returns the next character without consuming it */
+static int peek_char(FILE *in)
+{
+    int c = next_char(in);
+    unget_char(c, in);
+    return c;
 }
 
 /** @brief Prints a lexical error to stderr and exits with ERR_LEXICAL (1) */
@@ -274,6 +282,133 @@ static Token read_at_main(FILE *in)
 }
 
 /**
+ * @brief Reads a sequence of digits into the buffer (underscores between digits are skipped)
+ * 
+ * @param[in] in source file 
+ * @param[in,out] b buffer the digits are appended to
+ * 
+ * @return number of digits read
+ */
+static size_t read_digits(FILE *in, Buffer *b)
+{
+    size_t count = 0;
+    int c = next_char(in);
+    while (1)
+    {
+        if (is_digit(c))
+        {
+            buf_push(b, (char)c);
+            count++;
+            c = next_char(in);
+        }
+        else if (c == '_' && count > 0) // handle underscores between digits
+        {
+            while (c == '_')
+            {
+                c = next_char(in);
+            }
+
+            if (!is_digit(c))          // must be followed by a digit
+            {
+                free(b->data);
+                lex_error("underscore in a number must be followed by a digit");
+            }
+        }
+        else
+        {
+            break;
+        }
+    }
+    unget_char(c, in);
+    return count;
+}
+
+/**
+ * @brief Reads an Int or Double literal (fraction, exponent, optional 'd' suffix)
+ * 
+ * @param[in] in source file
+ * 
+ * @return TOKEN_INT_LITERAL or TOKEN_DOUBLE_LITERAL
+ */
+static Token read_number(FILE *in)
+{
+    Buffer b;
+    buf_init(&b);
+    int is_double = 0;
+
+    // read integer part
+    size_t int_digits = read_digits(in, &b);
+    int leading_zero = (int_digits > 1 && b.data [0] == '0');
+
+    int c = next_char(in); // next character after integer
+
+    // read fractional part if '.' followed by a digit
+    if (c == '.' && is_digit(peek_char(in)))
+    {
+        buf_push(&b, '.');
+        read_digits(in, &b);
+        is_double = 1;
+        c = next_char(in);
+    }
+
+    // read exponent part (e/E)
+    if (c == 'e' || c == 'E')
+    {
+        buf_push(&b, 'e');
+        c = next_char(in);
+        if (c == '+' || c == '-')
+        {
+            buf_push(&b, (char)c);
+        }
+        else
+        {
+            unget_char(c, in);
+        }
+
+        if (read_digits(in, &b) == 0)
+        {
+            free(b.data);
+            lex_error("exponent must contain at least one digit");
+        }
+        is_double = 1;
+        c = next_char(in);
+    }
+
+    // optional double suffix (d/D)
+    if (is_double && (c == 'd' || c == 'D'))
+    {
+        c = next_char(in);
+    }
+
+    // checks for invalid trailing characters
+    if (c != EOF && is_id_char(c))
+    {
+        free(b.data);
+        lex_error("invalid character in a numeric literal");
+    }
+    unget_char(c, in);
+
+    Token t;
+    if (is_double)
+    {
+        t = make_token(TOKEN_DOUBLE_LITERAL);
+        t.value.d = strtod(b.data, NULL);
+    }
+    else
+    {
+        if (leading_zero) // disallow leading zero for int
+        {
+            free(b.data);
+            lex_error("non-zero Int literal cannot start with 0");
+        }
+        t = make_token(TOKEN_INT_LITERAL);
+        t.value.i = strtoll(b.data, NULL, 10);
+    }
+    free(b.data);
+    return t;
+}
+
+/**
  * @brief Reads an operator that may be followed by '=' (e.g. '<' or '<=')
  * 
  * @param[in] in source file
@@ -326,6 +461,13 @@ Token get_token(FILE *input, EOLRule rule)
         return read_word(input, c);
     }
 
+    // number starting with a digit: give the digit back, read_number reads the whole lexeme
+    if (is_digit(c))
+    {
+        unget_char(c, input);
+        return read_number(input);
+    }
+
     switch (c)
     {
         case EOF: return make_token(TOKEN_EOF);
@@ -338,7 +480,14 @@ Token get_token(FILE *input, EOLRule rule)
         case ',': return make_token(TOKEN_COMMA);
         case ':': return make_token(TOKEN_COLON);
         case ';': return make_token(TOKEN_SEMICOLON);
-        case '.': return make_token(TOKEN_DOT);
+        // '.' is either the start of a number (.5) or TOKEN_DOT
+        case '.':
+            if (is_digit(peek_char(input)))
+            {
+                unget_char('.', input);
+                return read_number(input);
+            }
+            return make_token(TOKEN_DOT);
         case '+': return make_token(TOKEN_PLUS);
         case '-': return make_token(TOKEN_MINUS);
         case '*': return make_token(TOKEN_MUL);
