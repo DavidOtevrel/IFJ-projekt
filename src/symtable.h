@@ -94,7 +94,7 @@ typedef struct FuncData {
   ParamList* lists;
   int list_count;
 
-  // EXKTW
+  // EXTKW
   bool is_extension;
   Param receiver;
 
