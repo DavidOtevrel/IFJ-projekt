@@ -111,7 +111,7 @@ typedef struct Symbol {
   union {
     VarData var;
     FuncData func;
-  } is;
+  } data;
 } Symbol;
 
 /* ==== Symtable interface ==== */
