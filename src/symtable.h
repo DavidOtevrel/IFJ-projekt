@@ -184,7 +184,7 @@ void symtable_scope_pop(SymTable* table);
  * scope as its parent, declares the parameters
  *
  * @param[in] table pointer to symtable
- * @param func_symbol symbol of function being stepped into (SYM_FUNC)
+ * @param[in] func_symbol symbol of function being stepped into (SYM_FUNC)
  */
 void symtable_enter_func(SymTable* table, Symbol* func_symbol);
 
@@ -193,7 +193,7 @@ void symtable_enter_func(SymTable* table, Symbol* func_symbol);
  *
  * restores the state saved by the matching symtable_enter_func().
  *
- * @param table pointer to symtable
+ * @param[in] table pointer to symtable
  */
 void symtable_leave_func(SymTable* table);
 
@@ -215,9 +215,9 @@ void symtable_func_add_param_list(Symbol* func_symbol);
 /**
  * @brief appends a parameter to the most recently started parameter list
  *
- * @param func_symbol symbol of the function (SYM_FUNC)
- * @param name parameter name (copied)
- * @param type parameter type
+ * @param[in] func_symbol symbol of the function (SYM_FUNC)
+ * @param[in] name parameter name (copied)
+ * @param[in] type parameter type
  * @return false if the name already exists in any list of func_symbol (err 4)
  */
 bool symtable_func_add_param(Symbol* func_symbol, const char* name,
@@ -227,10 +227,10 @@ bool symtable_func_add_param(Symbol* func_symbol, const char* name,
 /**
  * @brief declares an extension method, keyed by (receiver type, name)
  *
- * @param table pointer to symtable
- * @param recv_name name of extension receiver
- * @param recv_type type of extension receiver
- * @param name method name
+ * @param[in] table pointer to symtable
+ * @param[in] recv_name name of extension receiver
+ * @param[in] recv_type type of extension receiver
+ * @param[in] name method name
  * @return new function symbol (SYM_FUNC) with is_extension set, NULL if the
  * pair already exists (err 4).
  */
@@ -240,9 +240,9 @@ Symbol* symtable_add_ext(SymTable* table, const char* recv_name,
 /**
  * @brief finds an extension method by receiver type and name
  *
- * @param table pointer to symtable
- * @param recv_type type of the receiver expression
- * @param name method name
+ * @param[in] table pointer to symtable
+ * @param[in] recv_type type of the receiver expression
+ * @param[in] name method name
  * @return symbol of found method (SYM_FUNC), NULL if it doesnt exist (err 3)
  */
 Symbol* symtable_find_ext(const SymTable* t, DataType recv_type,
