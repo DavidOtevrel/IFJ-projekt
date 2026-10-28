@@ -11,7 +11,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "error.h"
+
 /* ==== Data types ==== */
+
 // TODO maybe seperate types into "types.h"?
 /** @brief all data types of IFJ26 */
 typedef enum DataType {
@@ -31,6 +34,7 @@ typedef enum DataType {
 typedef enum SymbolKind { SYM_VAR, SYM_FUNC } SymbolKind;
 
 /* ==== Variable symbol data ==== */
+
 /** @brief variable-specific symbol data */
 typedef struct VarData {
   DataType type;  // var types cannot be overwritten after definition
@@ -41,6 +45,7 @@ typedef struct VarData {
 } VarData;
 
 /* ==== Function symbol data ==== */
+
 /** @brief a single parameter */
 typedef struct Param {
   char* name;
@@ -104,6 +109,7 @@ typedef struct FuncData {
 } FuncData;
 
 /* ==== Symbol struct ==== */
+
 /** @brief a symbol, either a variable or a function */
 typedef struct Symbol {
   char* name;
@@ -115,85 +121,98 @@ typedef struct Symbol {
 } Symbol;
 
 /* ==== Symtable interface ==== */
+
 /** @brief symbol table struct */
 typedef struct SymTable SymTable;
 
 /* ==== Lifecycle functions ==== */
+
 /**
  * @brief creates a symbol table with an empty global scope
- *
- * @return pointer to new table, NULL on allocation failure (err 99)
+ * @param[out] out_table pointer to the new table
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-SymTable* symtable_create(void);
+ErrorCode symtable_create(SymTable** out_table);
 
 /**
  * @brief frees the table and any internally allocated resources
- *
  * @param[in] table pointer to table to be destroyed
  */
 void symtable_destroy(SymTable* table);
 
 /* ==== Generic functions ==== */
+
 /**
  * @brief inserts a new symbol to the symtable
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
  * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
  * @param[in] name name of the symbol
- * @return new symbol, NULL on redeclaration (err 4)
+ * @param[out] out_symbol pointer to inserted symbol
+ * @return ERR_OK on success, ERR_REDEF if symbol already exists, ERR_INTERNAL
+ * on alloc failure
  */
-Symbol* symtable_insert(SymTable* table, SymbolKind kind, const char* name);
+ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name,
+                          Symbol** out_symbol);
 
 /**
  * @brief performs a lookup for symbol
+ *
  * SYM_VAR - current scope outwards to global (innermost match wins)
  * SYM_FUNC - global scope
  *
  * @param[in] table pointer to symtable
  * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
  * @param[in] name name of symbol to find
- * @return found symbol, NULL if no match (err 3)
+ * @param[out] out_symbol pointer to found symbol
+ * @return ERR_OK on success, ERR_UNDEF if not found
  */
-Symbol* symtable_lookup(const SymTable* table, SymbolKind kind,
-                        const char* name);
+ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind,
+                          const char* name, Symbol** out_symbol);
 
 /* ==== Scopes ==== */
+
 /**
  * @brief opens a new innermost scope
+ *
  * (pushes new symtable to scope stack)
  * call when entering a nested code block (if/while/for)
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-void symtable_scope_push(SymTable* table);
+ErrorCode symtable_scope_push(SymTable* table);
 
 /**
  * @brief closes the innermost scope
+ *
  * (pops the current symtable from scope stack)
  * names stop being visible, but remain reachable through locals
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
  */
 void symtable_scope_pop(SymTable* table);
 
 /* ==== Function bodies ==== */
+
 /**
  * @brief begins analysis of a function body
  *
  * saves the current scope and function, creates the body scope with the global
  * scope as its parent, declares the parameters
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
  * @param[in] func_symbol symbol of function being stepped into (SYM_FUNC)
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-void symtable_enter_func(SymTable* table, Symbol* func_symbol);
+ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol);
 
 /**
  * @brief ends analysis of a function body
  *
  * restores the state saved by the matching symtable_enter_func().
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
  */
 void symtable_leave_func(SymTable* table);
 
@@ -206,36 +225,43 @@ void symtable_leave_func(SymTable* table);
 Symbol* symtable_current_func(const SymTable* table);
 
 /* ==== Function header analysis (PARAMLISTS) ==== */
+
 /**
  * @brief starts a new parameter list - one per each "()"
- * @param[in] func_symbol symbol of the function (SYM_FUNC)
+ *
+ * @param[in,out] func_symbol symbol of the function (SYM_FUNC)
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-void symtable_func_add_param_list(Symbol* func_symbol);
+ErrorCode symtable_func_add_param_list(Symbol* func_symbol);
 
 /**
  * @brief appends a parameter to the most recently started parameter list
  *
- * @param[in] func_symbol symbol of the function (SYM_FUNC)
+ * @param[in,out] func_symbol symbol of the function (SYM_FUNC)
  * @param[in] name parameter name (copied)
  * @param[in] type parameter type
- * @return false if the name already exists in any list of func_symbol (err 4)
+ * @return ERR_OK on success, ERR_REDEF if param already exists in any list,
+ * ERR_INTERNAL on alloc failure
  */
-bool symtable_func_add_param(Symbol* func_symbol, const char* name,
-                             DataType type);
+ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name,
+                                  DataType type);
 
 /* ==== Extension methods (EXTKW) ==== */
+
 /**
  * @brief declares an extension method, keyed by (receiver type, name)
  *
- * @param[in] table pointer to symtable
+ * @param[in,out] table pointer to symtable
  * @param[in] recv_name name of extension receiver
  * @param[in] recv_type type of extension receiver
  * @param[in] name method name
- * @return new function symbol (SYM_FUNC) with is_extension set, NULL if the
- * pair already exists (err 4).
+ * @param[out] out_symbol new function symbol with is_extension set
+ * @return ERR_OK on success, ERR_REDEF if pair already exists, ERR_INTERNAL on
+ * alloc failure
  */
-Symbol* symtable_add_ext(SymTable* table, const char* recv_name,
-                         DataType recv_type, const char* name);
+ErrorCode symtable_add_ext(SymTable* table, const char* recv_name,
+                           DataType recv_type, const char* name,
+                           Symbol** out_symbol);
 
 /**
  * @brief finds an extension method by receiver type and name
@@ -243,12 +269,14 @@ Symbol* symtable_add_ext(SymTable* table, const char* recv_name,
  * @param[in] table pointer to symtable
  * @param[in] recv_type type of the receiver expression
  * @param[in] name method name
- * @return symbol of found method (SYM_FUNC), NULL if it doesnt exist (err 3)
+ * @param[out] out_symbol symbol of found method
+ * @return ERR_OK on success, ERR_UNDEF if not found
  */
-Symbol* symtable_find_ext(const SymTable* t, DataType recv_type,
-                          const char* name);
+ErrorCode symtable_find_ext(const SymTable* t, DataType recv_type,
+                            const char* name, Symbol** out_symbol);
 
 /* ==== Tools ==== */
+
 /**
  * @brief dumps all symbols into a stream (for debugging)
  *

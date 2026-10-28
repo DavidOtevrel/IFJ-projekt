@@ -14,6 +14,7 @@
 - při úspěchu používejte EXIT_SUCCESS ze <stdlib.h> (=> 0)
  */
 typedef enum ErrorCode {
+  ERR_OK = 0,         /**< success */
   ERR_LEXICAL = 1,    /**< lexikální analýza */
   ERR_SYNTAX = 2,     /**< syntaktická analýza */
   ERR_UNDEF = 3,      /**< použití nedefinované funkce/proměnné/typu */
