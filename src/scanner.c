@@ -13,7 +13,7 @@
  *   krok 2: dvouznakove operatory (== != <= >=) - DONE
  *   krok 3: identifikatory, klicova slova, @main - DONE
  *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString) - DONE
- *   krok 5: retezce (jednoradkove i viceradkove)
+ *   krok 5: retezce (jednoradkove i viceradkove) - DONE
  *   krok 6: komentare (radkove a vnorene bloky)
  *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT)
  */
@@ -408,6 +408,135 @@ static Token read_number(FILE *in)
     return t;
 }
 
+/* STRING LITERALS: single and multi-line lexing */
+
+/**
+ * @brief Wraps the buffer into a string token (the token takes over the buffer memory)
+ * 
+ * @param[in] b buffer with the string content
+ * @param[in] start_line line where the literal starts
+ * 
+ * @return TOKEN_STRING_LITERAL
+ */
+static Token make_string_token(Buffer *b, int start_line)
+{
+    Token t = make_token(TOKEN_STRING_LITERAL); // base token
+    t.line = start_line;                        // start line
+    t.str = b->data;                            // move buffer data
+    return t;
+}
+
+/**
+ * @brief Reads a single-line string literal (opening quote already read)
+ * 
+ * Escape sequences are processed, a newline inside the string is an error
+ * 
+ * @param[in] in source file
+ * @param[in] start_line line where the literal starts
+ * 
+ * @return TOKEN_STRING_LITERAL
+ */
+static Token read_single_line_string(FILE *in, int start_line)
+{
+    Buffer b;
+    buf_init(&b);       // Init char buffer
+
+    while (1)
+    {
+        int c = next_char(in);
+
+        if (c == '"')   // end of string
+            {
+                break;
+            }
+
+        if(c == EOF)    //unexpected EOF
+        {
+            free(b.data);
+            lex_error("unterminated string literal");
+        } 
+
+        if (c == '\n')  // newlines not allowed here
+        {
+            unget_char(c,in);
+            free(b.data);
+            lex_error("newline inside a single-line string literal");
+        }
+
+        if (c == '\\')  // handle escape sequences
+        {
+            int e = next_char(in);
+            switch (e)
+            {
+            case '\\': buf_push(&b, '\\'); break;
+            case '"':  buf_push(&b, '"');  break;
+            case 'n':  buf_push(&b, '\n'); break;
+            case 'r':  buf_push(&b, '\r'); break;
+            case 't':  buf_push(&b, '\t'); break;
+            default:
+                if (e == '\n') unget_char(e,in);
+                free(b.data);
+                lex_error("invalid escape sequence in a string literal");
+            }
+        }
+        else // regular character
+        {
+            buf_push(&b, (char)c);
+        }
+    }
+    return make_string_token(&b, start_line);
+}
+
+/**
+ * @brief Reads a multi-line string literal (opening triple quote already read)
+ * 
+ * The content is taken literally up to the closing triple quote
+ * 
+ * @param[in] in source file
+ * @param[in] start_line line where the literal starts
+ * 
+ * @return TOKEN_STRING_LITERAL
+ */
+static Token read_multi_line_string(FILE *in, int start_line)
+{
+    Buffer b;
+    buf_init(&b);           // init char buffer
+
+    while(1)
+    {
+        int c = next_char(in);
+
+        if (c == EOF)       // unterminated multi-line literal
+        {
+            free(b.data);
+            lex_error("unterminated multi-line string literal");
+        }
+        if (c == '"')       // potential quote sequence
+        {
+            int c2 = next_char(in);
+            if(c2 == '"')
+            {
+                int c3 = next_char(in);
+                if (c3 == '"')
+                {
+                    break; // closing triple quote found
+                }
+                // only two quotes inside text 
+                buf_push(&b, '"');
+                buf_push(&b, '"');
+                unget_char(c3, in);
+                continue;
+            }
+            // only one quote inside text
+            buf_push(&b, '"');
+            unget_char(c2, in);
+            continue;
+        }
+        buf_push(&b, (char)c); // regular character
+    }
+    return make_string_token(&b, start_line);
+}
+
 /**
  * @brief Reads an operator that may be followed by '=' (e.g. '<' or '<=')
  * 
@@ -473,6 +602,29 @@ Token get_token(FILE *input, EOLRule rule)
         case EOF: return make_token(TOKEN_EOF);
 
         case '@': return read_at_main(input);
+
+        // string literals dispatch: "", "...", or """..."""
+        case '"':
+        {
+            int start_line = line_no;
+            int c1 = next_char(input);
+            if (c1 == '"') // potential multi-line or empty string
+            {
+                int c2 = next_char(input);
+                if (c2 == '"') // triple quote: """..."""
+                {
+                    return read_multi_line_string(input, start_line);
+                }
+                // two quotes only: "" (empty string)
+                unget_char(c2, input);
+                Buffer b; 
+                buf_init(&b);
+                return make_string_token(&b, start_line);
+            }
+            // single quote followed by something else "..."
+            unget_char(c1, input);
+            return read_single_line_string(input, start_line);
+        }
 
         // single-character tokens
         case '(': return make_token(TOKEN_LPAR);
