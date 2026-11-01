@@ -1,25 +1,51 @@
 ---
 Checks: >
   -*,
-  readability-identifier-naming
+  readability-identifier-naming,
+  readability-else-after-return,
+  readability-redundant-declaration,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-string-compare,
+  bugprone-macro-parentheses
 
 CheckOptions:
-  # macros = UPPER_CASE
+  # Macros = UPPER_CASE
   readability-identifier-naming.MacroDefinitionCase: 'UPPER_CASE'
 
-  # struct = CamelCase
+  # User-defined types (typedef/struct/enum/union) = CamelCase
+  readability-identifier-naming.TypedefCase: 'CamelCase'
   readability-identifier-naming.StructCase: 'CamelCase'
+  readability-identifier-naming.EnumCase: 'CamelCase'
+  readability-identifier-naming.UnionCase: 'CamelCase'
 
-  # typedef lower_case_t
-  readability-identifier-naming.TypedefCase: 'lower_case'
-  readability-identifier-naming.TypedefSuffix: '_t'
+  # Enum constants = UPPER_CASE
+  readability-identifier-naming.EnumConstantCase: 'UPPER_CASE'
 
-  # global vars = g_lower_case
+  # Functions = lower_case
+  readability-identifier-naming.FunctionCase: 'lower_case'
+
+  # Struct and union field members = lower_case
+  readability-identifier-naming.MemberCase: 'lower_case'
+
+  # Function parameters = lower_case
+  readability-identifier-naming.ParameterCase: 'lower_case'
+
+  # Local variables = lower_case
+  readability-identifier-naming.VariableCase: 'lower_case'
+
+  # Global variables
   readability-identifier-naming.GlobalVariableCase: 'lower_case'
   readability-identifier-naming.GlobalVariablePrefix: 'g_'
 
-  # functions and local vars = lower_case
-  readability-identifier-naming.FunctionCase: 'lower_case'
-  readability-identifier-naming.VariableCase: 'lower_case'
-  readability-identifier-naming.ParameterCase: 'lower_case'
-...
+  # Function-local static variables = s_lower_case
+  readability-identifier-naming.StaticVariableCase: 'lower_case'
+  readability-identifier-naming.StaticVariablePrefix: 's_'
+
+  # Const parameters, local const variables = lower_case
+  readability-identifier-naming.ConstantParameterCase: 'lower_case'
+  readability-identifier-naming.ConstantMemberCase: 'lower_case'
+  readability-identifier-naming.LocalConstantCase: 'lower_case'
+
+  # Global / Static const = UPPER_CASE
+  readability-identifier-naming.GlobalConstantCase: 'UPPER_CASE'
+  readability-identifier-naming.StaticConstantCase: 'UPPER_CASE'
