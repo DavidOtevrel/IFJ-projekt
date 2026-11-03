@@ -14,7 +14,7 @@
  *   krok 3: identifikatory, klicova slova, @main - DONE
  *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString) - DONE
  *   krok 5: retezce (jednoradkove i viceradkove) - DONE
- *   krok 6: komentare (radkove a vnorene bloky)
+ *   krok 6: komentare (radkove a vnorene bloky) - DONE
  *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT)
  */
 
@@ -537,6 +537,81 @@ static Token read_multi_line_string(FILE *in, int start_line)
     return make_string_token(&b, start_line);
 }
 
+/* COMMENTS */
+/** @brief Skips a line comment up to the newline (left for the caller) or EOF */
+static void skip_line_comment(FILE *in)
+{
+    int  c = next_char(in);
+    while (c != '\n' && c != EOF)   //read until EOF
+    {
+        c = next_char(in);
+    }
+    unget_char(c,in); // leave new line for caller
+}
+
+/**
+ * @brief Skips a (possibly nested) block comment, the opening mark is already read 
+ * 
+ * @param[in] in source file
+ * 
+ * @return 1 if the comment contains a newline, otherwise 0 
+ */
+static int skip_block_comment(FILE *in)
+{
+    int depth = 1;          // nesting level tracker
+    int had_newline = 0;    // newline flag
+    int c = next_char(in);
+
+    while (depth > 0)
+    {
+        if (c == EOF )      // unterminated block comment error
+        {
+           lex_error("unterminated block comment"); 
+        }
+
+        if (c == '\n')      // track newline inside comment
+        {
+            had_newline = 1;
+        }
+
+        if (c == '/')       // check for nested comment star '/*'
+        {
+            int n = next_char(in);
+            if (n == '*')
+            {
+                depth++;    // increment depth
+                c = next_char(in);
+            }
+            else
+            {
+                c = n;      // not nested, keep char
+            }
+            continue;
+        }
+
+        if (c == '*')       // check for close '*/'
+        {
+            int n = next_char(in);
+            if (n == '/')
+            {
+                depth--;    // decrement depth
+                if (depth == 0)
+                {
+                    break;  // fully closed
+                }
+                c = next_char(in);
+            }
+            else
+            {
+                c = n;
+            }
+            continue;
+        }
+        c = next_char(in);  // read next char
+    }
+    return had_newline;
+}
+
 /**
  * @brief Reads an operator that may be followed by '=' (e.g. '<' or '<=')
  * 
@@ -564,7 +639,7 @@ static Token read_op_with_optional_eq(FILE *in, TokenType single, TokenType with
 /**
  * @brief Returns the next token from the source file
  * 
- * White space (space, tab, newline) is skipped, line ends are not
+ * White space (space, tab, newline) and comments are skipped, line ends are not
  * tokens yet (the EOL rule is used from step 7). 
  * Exits with ERR_LEXICAL (1) on a character that is not supported yet.
  * 
@@ -577,12 +652,36 @@ Token get_token(FILE *input, EOLRule rule)
 {
     (void)rule; // line ends are handled in step 7
 
-    int c = next_char(input);   // int, not char: must also fit EOF (-1)
+    int c;  // int, not char: must also fit EOF (-1)
 
-    // skip white space
-    while (c == ' ' || c == '\t' || c == '\n')
+    // skip white space and comments
+    while (1)
     {
         c = next_char(input);
+
+        if (c == ' ' || c == '\t' || c == '\n')
+        {
+            continue;
+        }
+
+        if (c == '/')
+        {
+            int n = peek_char(input);
+            if (n == '/')   // line comment, the newline after it is skipped as white space
+            {
+                next_char(input);
+                skip_line_comment(input);
+                continue;
+            }
+
+            if (n == '*')   // block comment (may be nested)
+            {
+                next_char(input);
+                skip_block_comment(input);
+                continue;
+            }
+        }
+        break;
     }
 
     if (is_id_start(c))
@@ -643,6 +742,7 @@ Token get_token(FILE *input, EOLRule rule)
         case '+': return make_token(TOKEN_PLUS);
         case '-': return make_token(TOKEN_MINUS);
         case '*': return make_token(TOKEN_MUL);
+        // comments are skipped above, a '/' that gets here is division
         case '/': return make_token(TOKEN_DIV);
 
         // operators that can be followed by '='
