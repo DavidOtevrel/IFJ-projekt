@@ -28,4 +28,26 @@ typedef enum Operator {
   OP_OR
 } Operator;
 
+/**
+ * @brief kind of an expression node
+ * selects the active member of ExprNode->data
+ */
+typedef enum ExprNodeKind {
+  KIND_INT
+
+} ExprNodeKind;
+
+// Expression nodes
+
+/** @brief an expression node */
+typedef struct ExprNode {
+  ExprNodeKind kind;  // ktery clen v union aktivni
+
+  union {
+    struct {
+      long long value;  // data pro uzel typu KIND_INT
+    } kind_int;
+  } data;
+} ExprNode;
+
 #endif  // AST_H
