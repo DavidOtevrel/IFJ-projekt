@@ -8,6 +8,7 @@
 #ifndef AST_H
 #define AST_H
 
+#include "error.h"
 #include "symtable.h"
 
 // Expression data types
@@ -53,6 +54,7 @@ typedef struct ExprNode ExprNode;  // pro ukazatele v uzlu na dalsi uzly
 struct ExprNode {
   ExprNodeKind kind;  // ktery clen v union aktivni
   DataType type;      // typ vysledku - semanticka analyza
+  int line;           // radek ve zdrojovem kodu pro chybove hlaseni
 
   union {
     struct {
@@ -82,5 +84,89 @@ struct ExprNode {
     } kind_variable;
   } data;
 };
+
+// Expression node creation functions
+
+/**
+ * @brief creates an int literal node
+ *
+ * @param[in] value value of the literal
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_int(long long value, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a double literal node
+ *
+ * @param[in] value value of the literal
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_double(double value, int line, ExprNode** expr_node);
+
+/**
+ * @brief wraps an int expression in an int to double conversion
+ *
+ * @param[in] integer expression of type TYPE_INT, taken over by the node
+ * @param[out] expr_node new node of type TYPE_DOUBLE
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_int_to_double(ExprNode* integer, ExprNode** expr_node);
+
+/**
+ * @brief creates a string literal node
+ *
+ * @param[in] string_start the beginning of the decoded (copied) string
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_string(const char* string_start, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a unit literal node "()"
+ *
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_unit(int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a unary operator node
+ *
+ * @param[in] op operator
+ * @param[in] operand operand, taken over by the node
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_unary(Operator op, ExprNode* operand, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a binary operator node
+ *
+ * @param[in] op operator
+ * @param[in] left_operand left operand, taken over by the node
+ * @param[in] right_operand right operand, taken over by the node
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_binary(Operator op, ExprNode* left_operand, ExprNode* right_operand,
+                                 int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a variable node
+ *
+ * @param[in] name name of the identifier (copied)
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_node);
 
 #endif  // AST_H
