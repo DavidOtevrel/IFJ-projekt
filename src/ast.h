@@ -47,7 +47,8 @@ typedef enum ExprNodeKind {
   KIND_BINARY,
   KIND_VARIABLE,
   KIND_BOOL,  // BOOLTHEN
-  KIND_CALL   // FUNEXP
+  KIND_CALL,  // FUNEXP
+  KIND_IF     // CONTROL
 } ExprNodeKind;
 
 // Expression nodes
@@ -102,6 +103,11 @@ struct ExprNode {
       ArgList arguments;
       Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
     } kind_call;
+    struct {
+      ExprNode* condition;  // if(condition) - podminka, root pro podstrom
+      ExprNode* then_expr;
+      ExprNode* else_expr;
+    } kind_if;
   } data;
 };
 
@@ -212,6 +218,19 @@ ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node)
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
 ErrorCode ast_expr_create_call(const char* name, ArgList arguments, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates an if expression node
+ *
+ * @param[in] condition condition, taken over by the node
+ * @param[in] then_expr first branch, taken over by the node
+ * @param[in] else_expr second branch, taken over by the node
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode* else_expr,
+                             int line, ExprNode** expr_node);
 
 // Argument addition function
 
