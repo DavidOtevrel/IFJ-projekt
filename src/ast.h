@@ -169,4 +169,13 @@ ErrorCode ast_expr_create_binary(Operator op, ExprNode* left_operand, ExprNode* 
  */
 ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_node);
 
+// Expression tree destroy function
+
+/**
+ * @brief frees the expression tree
+ *
+ * @param[in] expr_node root of the tree, NULL is allowed
+ */
+void ast_expr_destroy(ExprNode* expr_node);
+
 #endif  // AST_H
