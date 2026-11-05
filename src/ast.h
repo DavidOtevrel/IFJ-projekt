@@ -8,6 +8,8 @@
 #ifndef AST_H
 #define AST_H
 
+#include <stdbool.h>
+
 #include "error.h"
 #include "symtable.h"
 
@@ -43,7 +45,8 @@ typedef enum ExprNodeKind {
   KIND_UNIT,  // zadna data
   KIND_UNARY,
   KIND_BINARY,
-  KIND_VARIABLE
+  KIND_VARIABLE,
+  KIND_BOOL  // BOOLTHEN
 } ExprNodeKind;
 
 // Expression nodes
@@ -82,6 +85,11 @@ struct ExprNode {
       char* name;
       Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
     } kind_variable;
+
+    // rozsireni
+    struct {
+      bool truth_value;
+    } kind_bool;
   } data;
 };
 
@@ -168,6 +176,17 @@ ErrorCode ast_expr_create_binary(Operator op, ExprNode* left_operand, ExprNode* 
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
 ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_node);
+
+// rozsireni
+/**
+ * @brief creates a Boolean literal node
+ *
+ * @param[in] truth_value truth value of the literal
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node);
 
 // Expression tree destroy function
 
