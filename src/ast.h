@@ -46,12 +46,19 @@ typedef enum ExprNodeKind {
   KIND_UNARY,
   KIND_BINARY,
   KIND_VARIABLE,
-  KIND_BOOL  // BOOLTHEN
+  KIND_BOOL,  // BOOLTHEN
+  KIND_CALL   // FUNEXP
 } ExprNodeKind;
 
 // Expression nodes
 
 typedef struct ExprNode ExprNode;  // pro ukazatele v uzlu na dalsi uzly
+
+/** @brief arguments of a function call */
+typedef struct ArgList {
+  ExprNode** array_arg_ptr;  // pole ukazatelu na argumenty
+  int count;                 // pocet argumentu
+} ArgList;
 
 /** @brief an expression node */
 struct ExprNode {
@@ -90,8 +97,15 @@ struct ExprNode {
     struct {
       bool truth_value;
     } kind_bool;
+    struct {
+      char* name;
+      ArgList arguments;
+      Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
+    } kind_call;
   } data;
 };
+
+/** strings are copied, other pointers are taken over by the new node only if ERR_OK */
 
 // Expression node creation functions
 
@@ -187,6 +201,28 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
 ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates a function call node
+ *
+ * @param[in] name name of the function (copied)
+ * @param[in] arguments list of arguments, taken over by the node
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_call(const char* name, ArgList arguments, int line, ExprNode** expr_node);
+
+// Argument addition function
+
+/**
+ * @brief adds an expression to an argument list
+ *
+ * @param[in,out] argument_list argument list
+ * @param[in] expr_node expression (root of the expression tree), taken over by the list
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node);
 
 // Expression tree destroy function
 
