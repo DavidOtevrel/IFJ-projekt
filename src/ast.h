@@ -178,4 +178,13 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
  */
 void ast_expr_destroy(ExprNode* expr_node);
 
+// Expression tree debug function
+
+/**
+ * @brief dumps the expression tree to stderr (for debugging)
+ *
+ * @param[in] expr_node root of the tree, NULL is allowed
+ */
+void ast_expr_dump(const ExprNode* expr_node);
+
 #endif  // AST_H
