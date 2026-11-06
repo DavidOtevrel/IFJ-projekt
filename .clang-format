@@ -1,4 +1,9 @@
 ---
 BasedOnStyle: Google
-...
 
+# slightly longer lines (google has 80)
+ColumnLimit: 100
+
+# stops wrapping comments which are over line limit
+ReflowComments: false
+...
