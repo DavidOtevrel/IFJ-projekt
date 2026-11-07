@@ -136,7 +136,8 @@ struct ExprNode {
   } data;
 };
 
-/** strings are copied, other pointers are taken over by the new node only if ERR_OK */
+// Functions
+// strings are copied, other pointers are taken over by the new node only if ERR_OK
 
 // Expression node creation functions
 
@@ -224,7 +225,7 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
 
 // rozsireni
 /**
- * @brief creates a Boolean literal node
+ * @brief creates a boolean literal node
  *
  * @param[in] truth_value truth value of the literal
  * @param[in] line line number in the source code
