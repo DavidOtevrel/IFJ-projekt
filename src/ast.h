@@ -49,7 +49,7 @@ typedef enum ExprNodeKind {
   KIND_BOOL,   // BOOLTHEN
   KIND_CALL,   // FUNEXP, PARAMLISTS
   KIND_IF,     // CONTROL
-  KIND_MEMBER  // VALMEM
+  KIND_MEMBER  // VALMEM, EXTKW
 } ExprNodeKind;
 
 /** @brief variant of a member */
@@ -58,7 +58,8 @@ typedef enum MemberVariant {
   MEMBER_TOSTRING,
   MEMBER_TOINT,
   MEMBER_FLOOR,
-  MEMBER_LENGTH
+  MEMBER_LENGTH,
+  MEMBER_EXTENSION
 } MemberVariant;
 
 // Expression nodes
@@ -123,6 +124,9 @@ struct ExprNode {
       ExprNode* receiver;
       char* name;  // nazev clenu
       MemberVariant variant;
+      ArgList* arg_lists;  // ukazatel na pole "()" - seznamu argumentu
+      int arg_list_count;  // pocet "()" za sebou
+      Symbol* sym;         // metoda (funkce) pro MEMBER_EXTENSION, jinak NULL
     } kind_member;
   } data;
 };
@@ -255,12 +259,14 @@ ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode*
  *
  * @param[in] receiver receiver expression, taken over by the node
  * @param[in] name name of the member (copied)
+ * @param[in] arg_lists array of argument lists, taken over by the node
+ * @param[in] arg_list_count number of argument lists
  * @param[in] line line number in the source code
  * @param[out] expr_node pointer to the new node
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, int line,
-                                 ExprNode** expr_node);
+ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, ArgList* arg_lists,
+                                 int arg_list_count, int line, ExprNode** expr_node);
 
 // Argument addition functions
 
