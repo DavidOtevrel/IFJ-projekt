@@ -46,10 +46,11 @@ typedef enum ExprNodeKind {
   KIND_UNARY,
   KIND_BINARY,
   KIND_VARIABLE,
-  KIND_BOOL,   // BOOLTHEN
-  KIND_CALL,   // FUNEXP, PARAMLISTS
-  KIND_IF,     // CONTROL
-  KIND_MEMBER  // VALMEM, EXTKW
+  KIND_BOOL,          // BOOLTHEN
+  KIND_CALL,          // FUNEXP, PARAMLISTS
+  KIND_IF,            // CONTROL
+  KIND_MEMBER,        // VALMEM, EXTKW
+  KIND_INTERP_STRING  // INTERPOLATEDS
 } ExprNodeKind;
 
 /** @brief variant of a member */
@@ -128,6 +129,10 @@ struct ExprNode {
       int arg_list_count;  // pocet "()" za sebou
       Symbol* sym;         // metoda (funkce) pro MEMBER_EXTENSION, jinak NULL
     } kind_member;
+    struct {
+      ExprNode** parts;  // pole ukazatelu na casti - KIND_STRING pro text, jinak vlozeny vyraz
+      int part_count;
+    } kind_interp_string;
   } data;
 };
 
@@ -267,6 +272,18 @@ ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode*
  */
 ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, ArgList* arg_lists,
                                  int arg_list_count, int line, ExprNode** expr_node);
+
+/**
+ * @brief creates an interpolated string node
+ *
+ * @param[in] parts parts of the string, taken over by the node
+ * @param[in] part_count number of parts
+ * @param[in] line line number in the source code
+ * @param[out] expr_node pointer to the new node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_expr_create_interp_string(ExprNode** parts, int part_count, int line,
+                                        ExprNode** expr_node);
 
 // Argument addition functions
 
