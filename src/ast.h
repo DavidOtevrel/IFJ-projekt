@@ -47,7 +47,7 @@ typedef enum ExprNodeKind {
   KIND_BINARY,
   KIND_VARIABLE,
   KIND_BOOL,   // BOOLTHEN
-  KIND_CALL,   // FUNEXP
+  KIND_CALL,   // FUNEXP, PARAMLISTS
   KIND_IF,     // CONTROL
   KIND_MEMBER  // VALMEM
 } ExprNodeKind;
@@ -65,10 +65,10 @@ typedef enum MemberVariant {
 
 typedef struct ExprNode ExprNode;  // pro ukazatele v uzlu na dalsi uzly
 
-/** @brief arguments of a function call */
+/** @brief arguments of a function call inside one pair of parentheses */
 typedef struct ArgList {
-  ExprNode** array_arg_ptr;  // pole ukazatelu na argumenty
-  int count;                 // pocet argumentu
+  ExprNode** arguments;  // pole ukazatelu na argumenty
+  int argument_count;    // pocet argumentu
 } ArgList;
 
 /** @brief an expression node */
@@ -110,8 +110,9 @@ struct ExprNode {
     } kind_bool;
     struct {
       char* name;
-      ArgList arguments;
-      Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
+      ArgList* arg_lists;  // ukazatel na pole "()" - seznamu argumentu
+      int arg_list_count;  // pocet "()" za sebou
+      Symbol* sym;         // ukazatel na zaznam v tabulce symbolu
     } kind_call;
     struct {
       ExprNode* condition;  // if(condition) - podminka, root pro podstrom
@@ -227,12 +228,14 @@ ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node)
  * @brief creates a function call node
  *
  * @param[in] name name of the function (copied)
- * @param[in] arguments list of arguments, taken over by the node
+ * @param[in] arg_lists array of argument lists, taken over by the node
+ * @param[in] arg_list_count number of argument lists
  * @param[in] line line number in the source code
  * @param[out] expr_node pointer to the new node
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_expr_create_call(const char* name, ArgList arguments, int line, ExprNode** expr_node);
+ErrorCode ast_expr_create_call(const char* name, ArgList* arg_lists, int arg_list_count, int line,
+                               ExprNode** expr_node);
 
 /**
  * @brief creates an if expression node
@@ -259,7 +262,7 @@ ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode*
 ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, int line,
                                  ExprNode** expr_node);
 
-// Argument addition function
+// Argument addition functions
 
 /**
  * @brief adds an expression to an argument list
@@ -269,6 +272,16 @@ ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, int line,
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
 ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node);
+
+/**
+ * @brief adds an argument list to an array of argument lists
+ *
+ * @param[in,out] arg_lists array of argument lists
+ * @param[in,out] arg_list_count number of argument lists in the array
+ * @param[in] argument_list argument list, taken over by the array
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_arglists_add(ArgList** arg_lists, int* arg_list_count, ArgList argument_list);
 
 // Expression tree destroy function
 
