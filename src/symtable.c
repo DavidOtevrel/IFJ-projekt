@@ -70,7 +70,7 @@ void symtable_destroy(SymTable* table) {
  * @param[in] name string to be hashed
  * @return calculated hash
  */
-uint64_t fnv1a_hash(const char* name) {
+static uint64_t fnv1a_hash(const char* name) {
   static const uint64_t FNV_offset_basis = 0xcbf29ce484222325ULL;
   static const uint64_t FNV_prime = 0x100000001b3ULL;
 
@@ -92,7 +92,7 @@ uint64_t fnv1a_hash(const char* name) {
  * @param[in] name string to be hashed and used to index the table
  * @return index of the bucket corresponding to the hashed name
  */
-size_t get_probe_start_idx(size_t capacity, const char* name) {
+static size_t get_probe_start_idx(size_t capacity, const char* name) {
   if (capacity == 0 || name == NULL) {
     return (size_t)-1;
   }
@@ -102,12 +102,52 @@ size_t get_probe_start_idx(size_t capacity, const char* name) {
 }
 
 /**
+ * @brief performs linear probing lookup for a matching symbol, or the best available insertion bucket
+ * 
+ * @param[in] table pointer to the table
+ * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
+ * @param[in] name name of the symbol
+ * @return pointer to matching bucket (OCCUPIED), bucket where a new symbol should be inserted (EMPTY/DELETED), or NULL if neither is found
+ */
+static Bucket* perform_linear_probing(const SymTable* table, SymbolKind kind, const char* name) {
+  if (!table || table->capacity == 0 || !name) {
+    return NULL;
+  }
+
+  Bucket* first_tombstone_bucket = NULL;
+  size_t start_idx = get_probe_start_idx(table->capacity, name);
+  for (size_t i = 0; i < table->capacity; i++) {
+    size_t current_idx = (start_idx + i) % table->capacity;
+    Bucket* current_bucket = &(table->buckets[current_idx]);
+
+    if (current_bucket->state == BUCKET_EMPTY) {
+      return (first_tombstone_bucket) ? first_tombstone_bucket : current_bucket;
+    }
+
+    if (current_bucket->state == BUCKET_DELETED) {
+      if (!first_tombstone_bucket) {
+        first_tombstone_bucket = current_bucket;
+      }
+      continue;
+    }
+
+    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
+        strcmp(current_bucket->symbol->name, name) == 0) {
+      return current_bucket;
+    }
+  }
+
+  // fallback if no empty bucket is found (should never happen due to resize)
+  return NULL;
+}
+
+/**
  * @brief resizes the table to 2x it's previous capacity
  * 
  * @param[in] table pointer to table to be resized
  * @return true on success, false on alloc failure (=>ERR_INTERNAL by caller)
  */
-bool symtable_resize(SymTable* table) {
+static bool symtable_resize(SymTable* table) {
   size_t old_capacity = table->capacity;
   Bucket* old_buckets = table->buckets;
 
@@ -146,7 +186,7 @@ bool symtable_resize(SymTable* table) {
  * @param[in] name name of new symbol
  * @return pointer to initialized symbol, NULL on failure (=>ERR_INTERNAL by caller)
  */
-Symbol* symbol_init(SymbolKind kind, const char* name) {
+static Symbol* symbol_init(SymbolKind kind, const char* name) {
   if (name == NULL) return NULL;
 
   Symbol* new_symbol = calloc(1, sizeof(Symbol));
@@ -182,43 +222,24 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
   }
 
   *out_symbol = NULL;
-  size_t start_idx = get_probe_start_idx(table->capacity, name);
-  bool tombstone_found = false;
-  size_t first_tombstone_idx = 0;
+  Bucket* insertion_bucket = perform_linear_probing(table, kind, name);
 
-  for (size_t i = 0; i < table->capacity; i++) {
-    size_t current_idx = (start_idx + i) % table->capacity;
-    const Bucket* current_bucket = &(table->buckets[current_idx]);
-
-    if (current_bucket->state == BUCKET_EMPTY) {
-      size_t target_idx = (tombstone_found) ? first_tombstone_idx : current_idx;
-
-      Symbol* new_symbol = symbol_init(kind, name);
-      if (!new_symbol) return ERR_INTERNAL;
-      table->buckets[target_idx].symbol = new_symbol;
-      table->buckets[target_idx].state = BUCKET_OCCUPIED;
-
-      *out_symbol = new_symbol;
-
-      if (tombstone_found) {
-        table->num_tombstones--;
-      }
-      table->num_occupied++;
-      break;
-    }
-
-    if (current_bucket->state == BUCKET_DELETED && !tombstone_found) {
-      // remember first hit tombstone
-      tombstone_found = true;
-      first_tombstone_idx = current_idx;
-    }
-
-    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
-        strcmp(current_bucket->symbol->name, name) == 0) {
-      // found occupied bucket storing the same symbol (equal kind and name) => redefinition
-      return ERR_REDEF;
-    }
+  if (insertion_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned matching OCCUPIED bucket => redefinition
+    return ERR_REDEF;
   }
+
+  Symbol* new_symbol = symbol_init(kind, name);
+  if (!new_symbol) return ERR_INTERNAL;
+  if (insertion_bucket->state == BUCKET_DELETED) {
+    table->num_tombstones--;
+  }
+  table->num_occupied++;
+
+  insertion_bucket->symbol = new_symbol;
+  insertion_bucket->state = BUCKET_OCCUPIED;
+
+  *out_symbol = new_symbol;
 
   return ERR_OK;
 }
@@ -230,21 +251,14 @@ ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* na
   }
 
   *out_symbol = NULL;
+  Bucket* found_bucket = perform_linear_probing(table, kind, name);
 
-  size_t start_idx = get_probe_start_idx(table->capacity, name);
-  for (size_t i = 0; i < table->capacity; i++) {
-    size_t current_idx = (start_idx + i) % table->capacity;
-    Bucket* current_bucket = &(table->buckets[current_idx]);
-
-    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
-        strcmp(current_bucket->symbol->name, name) == 0) {
-      *out_symbol = current_bucket->symbol;
-      return ERR_OK;
-    }
-    if (current_bucket->state == BUCKET_EMPTY) {
-      break;
-    }
+  if (found_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned matching OCCUPIED bucket => return
+    *out_symbol = found_bucket->symbol;
+    return ERR_OK;
   }
+
   return ERR_UNDEF;
 }
 
