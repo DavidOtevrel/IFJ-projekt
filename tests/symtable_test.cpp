@@ -24,6 +24,37 @@ TEST(SymTableLifeCycleTest, CreateTable) {
   ASSERT_NE(table, nullptr);
 }
 
+TEST_F(SymTableTest, InsertReturnsInitializedVariableSymbol) {
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, "counter", &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_EQ(inserted->kind, SYM_VAR);
+  ASSERT_NE(inserted->name, nullptr);
+  EXPECT_STREQ(inserted->name, "counter");
+}
+
+TEST_F(SymTableTest, InsertReturnsInitializedFunctionSymbol) {
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_insert(table, SYM_FUNC, "compute", &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_EQ(inserted->kind, SYM_FUNC);
+  ASSERT_NE(inserted->name, nullptr);
+  EXPECT_STREQ(inserted->name, "compute");
+}
+
+TEST_F(SymTableTest, InsertCopiesTheName) {
+  char name[] = "temporary";
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, name, &inserted), ERR_OK);
+  name[0] = 'X';
+
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_STREQ(inserted->name, "temporary");
+}
+
 /* these only work after create, destroy, insert and lookup are all implemented */
 // TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
 //   SymTable* table = nullptr;
@@ -35,39 +66,6 @@ TEST(SymTableLifeCycleTest, CreateTable) {
 //   EXPECT_EQ(symtable_lookup(table, SYM_VAR, "missing", &symbol), ERR_UNDEF);
 
 //   symtable_destroy(table);
-// }
-
-// TEST(SymTableLifecycleTest, DestroyEmptyTable) {}
-
-// TEST_F(SymTableTest, InsertReturnsInitializedVariableSymbol) {
-//   Symbol* inserted = nullptr;
-
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, "counter", &inserted), ERR_OK);
-//   ASSERT_NE(inserted, nullptr);
-//   EXPECT_EQ(inserted->kind, SYM_VAR);
-//   ASSERT_NE(inserted->name, nullptr);
-//   EXPECT_STREQ(inserted->name, "counter");
-// }
-
-// TEST_F(SymTableTest, InsertReturnsInitializedFunctionSymbol) {
-//   Symbol* inserted = nullptr;
-
-//   ASSERT_EQ(symtable_insert(table, SYM_FUNC, "compute", &inserted), ERR_OK);
-//   ASSERT_NE(inserted, nullptr);
-//   EXPECT_EQ(inserted->kind, SYM_FUNC);
-//   ASSERT_NE(inserted->name, nullptr);
-//   EXPECT_STREQ(inserted->name, "compute");
-// }
-
-// TEST_F(SymTableTest, InsertCopiesTheName) {
-//   char name[] = "temporary";
-//   Symbol* inserted = nullptr;
-
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, name, &inserted), ERR_OK);
-//   name[0] = 'X';
-
-//   ASSERT_NE(inserted, nullptr);
-//   EXPECT_STREQ(inserted->name, "temporary");
 // }
 
 // TEST_F(SymTableTest, LookupFindsInsertedSymbolAndReturnsSamePointer) {

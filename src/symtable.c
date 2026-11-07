@@ -8,23 +8,28 @@
 
 #include "symtable.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-#define INIT_TABLE_SIZE 5
+#define INIT_TABLE_SIZE 8  // 2ˆ3
 
-typedef enum EntryState { ENTRY_EMPTY = 0, ENTRY_OCCUPIED, ENTRY_DELETED } EntryState;
+typedef enum BucketState { BUCKET_EMPTY = 0, BUCKET_OCCUPIED, BUCKET_DELETED } BucketState;
 
-typedef struct Entry {
-  Symbol* symbol;  // key accessible by 'entry->symbol->name'
-  EntryState state;
-} Entry;
+// bucket = indexes of the array + metadata (the where and in what state)
+// symbol = the actual data inside a bucket (the what)
+typedef struct Bucket {
+  Symbol* symbol;  // name (=key) accessible by 'bucket->symbol->name'
+  // TODO: store hash after it is (re)calculated, use instead of strcmp
+  BucketState state;
+} Bucket;
 
 struct SymTable {
-  Entry* entries;
-  size_t capacity;  // num of buckets currently allocated
-  size_t num_occupied;
-  size_t num_tombstones;
+  Bucket* buckets;        // 1D array of buckets
+  size_t capacity;        // buckets currently allocated
+  size_t num_occupied;    // only occupied buckets
+  size_t num_tombstones;  // leftover tombstones after deletion
 };
 
 ErrorCode symtable_create(SymTable** out_table) {
@@ -35,8 +40,9 @@ ErrorCode symtable_create(SymTable** out_table) {
   if (table == NULL) return ERR_INTERNAL;
 
   table->capacity = INIT_TABLE_SIZE;
-  table->entries = calloc(table->capacity, sizeof(Entry));  // each entry set as EMPTY (=enum 0)
-  if (table->entries == NULL) {
+  table->buckets =
+      calloc(table->capacity, sizeof(Bucket));  // each state set as BUCKET_EMPTY (=enum 0)
+  if (table->buckets == NULL) {
     free(table);
     return ERR_INTERNAL;
   }
@@ -49,26 +55,180 @@ void symtable_destroy(SymTable* table) {
   if (table == NULL) return;
 
   for (size_t i = 0; i < table->capacity; i++) {
-    if (table->entries[i].state == ENTRY_OCCUPIED) {
+    if (table->buckets[i].state == BUCKET_OCCUPIED) {
       // TODO symbol destructor
     }
   }
 
-  free(table->entries);
+  free(table->buckets);
   free(table);
 }
 
+/**
+ * @brief implementation of the FNV-1a hash function
+ * 
+ * @param[in] name string to be hashed
+ * @return calculated hash
+ */
+uint64_t fnv1a_hash(const char* name) {
+  static const uint64_t FNV_offset_basis = 0xcbf29ce484222325ULL;
+  static const uint64_t FNV_prime = 0x100000001b3ULL;
+
+  uint64_t hash = FNV_offset_basis;
+  const unsigned char* byte = (const unsigned char*)name;  // signed chars would corrupt the hash
+
+  for (; *byte; byte++) {
+    hash = hash ^ *byte;
+    hash = hash * FNV_prime;
+  }
+
+  return hash;
+}
+
+/**
+ * @brief wrapper for the hash function, which converts it's output to the table's index range
+ * 
+ * @param[in] capacity current allocated capacity of the hash table
+ * @param[in] name string to be hashed and used to index the table
+ * @return index of the bucket corresponding to the hashed name
+ */
+size_t get_probe_start_idx(size_t capacity, const char* name) {
+  if (capacity == 0 || name == NULL) {
+    return (size_t)-1;
+  }
+
+  uint64_t hash = fnv1a_hash(name);
+  return (size_t)(hash % capacity);
+}
+
+/**
+ * @brief resizes the table to 2x it's previous capacity
+ * 
+ * @param[in] table pointer to table to be resized
+ * @return true on success, false on alloc failure (=>ERR_INTERNAL by caller)
+ */
+bool symtable_resize(SymTable* table) {
+  size_t old_capacity = table->capacity;
+  Bucket* old_buckets = table->buckets;
+
+  size_t new_capacity = old_capacity * 2;
+  Bucket* new_buckets = calloc(new_capacity, sizeof(Bucket));
+  if (!new_buckets) return false;
+
+  table->buckets = new_buckets;
+  table->capacity = new_capacity;
+  table->num_occupied = 0;
+  table->num_tombstones = 0;
+
+  for (size_t i = 0; i < old_capacity; i++) {
+    if (old_buckets[i].state == BUCKET_OCCUPIED) {
+      size_t start_idx = get_probe_start_idx(table->capacity, old_buckets[i].symbol->name);
+      for (size_t j = 0; j < table->capacity; j++) {
+        size_t current_idx = (start_idx + j) % table->capacity;
+
+        if (table->buckets[current_idx].state == BUCKET_EMPTY) {
+          table->buckets[current_idx] = old_buckets[i];
+          table->num_occupied++;
+          break;
+        }
+      }
+    }
+  }
+
+  free(old_buckets);
+  return true;
+}
+
+/**
+ * @brief allocates resources for a symbol, fills in already known data
+ * 
+ * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
+ * @param[in] name name of new symbol
+ * @return pointer to initialized symbol, NULL on failure (=>ERR_INTERNAL by caller)
+ */
+Symbol* symbol_init(SymbolKind kind, const char* name) {
+  if (name == NULL) return NULL;
+
+  Symbol* new_symbol = calloc(1, sizeof(Symbol));
+  if (!new_symbol) return NULL;
+
+  new_symbol->kind = kind;
+
+  new_symbol->name = malloc(strlen(name) + 1);
+  if (!new_symbol->name) {
+    free(new_symbol);
+    return NULL;
+  }
+  strcpy(new_symbol->name, name);
+
+  return new_symbol;
+}
+
+/*
+ * linear probing (cache friendly)
+ * hash = FNV-1a
+ * 2ˆn capacity
+ * max load (0.5-0.7) -> 0.66 = 2/3 capacity 
+*/
 ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Symbol** out_symbol) {
-  //TODO
+  if (!table || !name || !out_symbol) {
+    return ERR_INTERNAL;
+  }
+
+  // resize if inserted symbol would cross 2/3 load factor
+  // TODO: check only num_occupied here, check num_tombstones inside symtable_delete()
+  if ((table->num_occupied + table->num_tombstones + 1) * 3 > table->capacity * 2) {
+    if (!symtable_resize(table)) return ERR_INTERNAL;
+  }
+
+  *out_symbol = NULL;
+  size_t start_idx = get_probe_start_idx(table->capacity, name);
+  bool tombstone_found = false;
+  size_t first_tombstone_idx = 0;
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    size_t current_idx = (start_idx + i) % table->capacity;
+    const Bucket* current_bucket = &(table->buckets[current_idx]);
+
+    if (current_bucket->state == BUCKET_EMPTY) {
+      size_t target_idx = (tombstone_found) ? first_tombstone_idx : current_idx;
+
+      Symbol* new_symbol = symbol_init(kind, name);
+      if (!new_symbol) return ERR_INTERNAL;
+      table->buckets[target_idx].symbol = new_symbol;
+      table->buckets[target_idx].state = BUCKET_OCCUPIED;
+
+      *out_symbol = new_symbol;
+
+      if (tombstone_found) {
+        table->num_tombstones--;
+      }
+      table->num_occupied++;
+      break;
+    }
+
+    if (current_bucket->state == BUCKET_DELETED && !tombstone_found) {
+      // remember first hit tombstone
+      tombstone_found = true;
+      first_tombstone_idx = current_idx;
+    }
+
+    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
+        strcmp(current_bucket->symbol->name, name) == 0) {
+      // found occupied bucket storing the same symbol (equal kind and name) => redefinition
+      return ERR_REDEF;
+    }
+  }
+
   return ERR_OK;
 }
 
-ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
-                          Symbol** out_symbol) {
-  //TODO
-  return ERR_OK;
-}
+// ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
+//                           Symbol** out_symbol) {
+//   //TODO
+//   return ERR_OK;
+// }
 
-void symtable_dump(const SymTable* table) {
-  //TODO
-}
+// void symtable_dump(const SymTable* table) {
+//   //TODO
+// }
