@@ -223,11 +223,30 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
   return ERR_OK;
 }
 
-// ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
-//                           Symbol** out_symbol) {
-//   //TODO
-//   return ERR_OK;
-// }
+ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
+                          Symbol** out_symbol) {
+  if (!table || table->capacity == 0 || !name || !out_symbol) {
+    return ERR_INTERNAL;
+  }
+
+  *out_symbol = NULL;
+
+  size_t start_idx = get_probe_start_idx(table->capacity, name);
+  for (size_t i = 0; i < table->capacity; i++) {
+    size_t current_idx = (start_idx + i) % table->capacity;
+    Bucket* current_bucket = &(table->buckets[current_idx]);
+
+    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
+        strcmp(current_bucket->symbol->name, name) == 0) {
+      *out_symbol = current_bucket->symbol;
+      return ERR_OK;
+    }
+    if (current_bucket->state == BUCKET_EMPTY) {
+      break;
+    }
+  }
+  return ERR_UNDEF;
+}
 
 // void symtable_dump(const SymTable* table) {
 //   //TODO

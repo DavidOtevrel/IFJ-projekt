@@ -24,6 +24,18 @@ TEST(SymTableLifeCycleTest, CreateTable) {
   ASSERT_NE(table, nullptr);
 }
 
+TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
+  SymTable* table = nullptr;
+
+  EXPECT_EQ(symtable_create(&table), ERR_OK);
+  ASSERT_NE(table, nullptr);
+
+  Symbol* symbol = nullptr;
+  EXPECT_EQ(symtable_lookup(table, SYM_VAR, "missing", &symbol), ERR_UNDEF);
+
+  symtable_destroy(table);
+}
+
 TEST_F(SymTableTest, InsertReturnsInitializedVariableSymbol) {
   Symbol* inserted = nullptr;
 
@@ -55,86 +67,73 @@ TEST_F(SymTableTest, InsertCopiesTheName) {
   EXPECT_STREQ(inserted->name, "temporary");
 }
 
-/* these only work after create, destroy, insert and lookup are all implemented */
-// TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
-//   SymTable* table = nullptr;
+TEST_F(SymTableTest, DuplicateSymbolIsRejected) {
+  Symbol* first = nullptr;
+  Symbol* second = nullptr;
 
-//   EXPECT_EQ(symtable_create(&table), ERR_OK);
-//   ASSERT_NE(table, nullptr);
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, "duplicate", &first), ERR_OK);
+  EXPECT_EQ(symtable_insert(table, SYM_VAR, "duplicate", &second), ERR_REDEF);
 
-//   Symbol* symbol = nullptr;
-//   EXPECT_EQ(symtable_lookup(table, SYM_VAR, "missing", &symbol), ERR_UNDEF);
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_lookup(table, SYM_VAR, "duplicate", &found), ERR_OK);
+  EXPECT_EQ(found, first);
+  EXPECT_NE(second, first);
+}
 
-//   symtable_destroy(table);
-// }
+TEST_F(SymTableTest, LookupFindsInsertedSymbolAndReturnsSamePointer) {
+  Symbol* inserted = nullptr;
+  Symbol* found = nullptr;
 
-// TEST_F(SymTableTest, LookupFindsInsertedSymbolAndReturnsSamePointer) {
-//   Symbol* inserted = nullptr;
-//   Symbol* found = nullptr;
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, "value", &inserted), ERR_OK);
+  ASSERT_EQ(symtable_lookup(table, SYM_VAR, "value", &found), ERR_OK);
 
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, "value", &inserted), ERR_OK);
-//   ASSERT_EQ(symtable_lookup(table, SYM_VAR, "value", &found), ERR_OK);
+  EXPECT_EQ(found, inserted);
+}
 
-//   EXPECT_EQ(found, inserted);
-// }
+TEST_F(SymTableTest, LookupDistinguishesSymbolKind) {
+  Symbol* variable = nullptr;
+  Symbol* function = nullptr;
+  Symbol* found = nullptr;
 
-// TEST_F(SymTableTest, LookupDistinguishesSymbolKind) {
-//   Symbol* variable = nullptr;
-//   Symbol* function = nullptr;
-//   Symbol* found = nullptr;
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, "same_name", &variable), ERR_OK);
+  ASSERT_EQ(symtable_insert(table, SYM_FUNC, "same_name", &function), ERR_OK);
 
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, "same_name", &variable), ERR_OK);
-//   ASSERT_EQ(symtable_insert(table, SYM_FUNC, "same_name", &function), ERR_OK);
+  ASSERT_EQ(symtable_lookup(table, SYM_VAR, "same_name", &found), ERR_OK);
+  EXPECT_EQ(found, variable);
+  ASSERT_EQ(symtable_lookup(table, SYM_FUNC, "same_name", &found), ERR_OK);
+  EXPECT_EQ(found, function);
+}
 
-//   ASSERT_EQ(symtable_lookup(table, SYM_VAR, "same_name", &found), ERR_OK);
-//   EXPECT_EQ(found, variable);
-//   ASSERT_EQ(symtable_lookup(table, SYM_FUNC, "same_name", &found), ERR_OK);
-//   EXPECT_EQ(found, function);
-// }
+TEST_F(SymTableTest, LookupReturnsUndefinedForUnknownName) {
+  Symbol* found = nullptr;
 
-// TEST_F(SymTableTest, DuplicateSymbolIsRejected) {
-//   Symbol* first = nullptr;
-//   Symbol* second = nullptr;
+  EXPECT_EQ(symtable_lookup(table, SYM_VAR, "unknown", &found), ERR_UNDEF);
+}
 
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, "duplicate", &first), ERR_OK);
-//   EXPECT_EQ(symtable_insert(table, SYM_VAR, "duplicate", &second), ERR_REDEF);
+TEST_F(SymTableTest, LookupReturnsUndefinedForWrongKind) {
+  Symbol* inserted = nullptr;
+  Symbol* found = nullptr;
 
-//   Symbol* found = nullptr;
-//   ASSERT_EQ(symtable_lookup(table, SYM_VAR, "duplicate", &found), ERR_OK);
-//   EXPECT_EQ(found, first);
-//   EXPECT_NE(second, first);
-// }
+  ASSERT_EQ(symtable_insert(table, SYM_VAR, "only_variable", &inserted), ERR_OK);
+  EXPECT_EQ(symtable_lookup(table, SYM_FUNC, "only_variable", &found), ERR_UNDEF);
+}
 
-// TEST_F(SymTableTest, LookupReturnsUndefinedForUnknownName) {
-//   Symbol* found = nullptr;
+TEST_F(SymTableTest, LookupFindsManySymbolsAfterCollisionsAndGrowth) {
+  constexpr int symbol_count = 32;
+  char name[32];
 
-//   EXPECT_EQ(symtable_lookup(table, SYM_VAR, "unknown", &found), ERR_UNDEF);
-// }
+  for (int index = 0; index < symbol_count; ++index) {
+    std::snprintf(name, sizeof(name), "item_%d", index);
+    Symbol* inserted = nullptr;
+    ASSERT_EQ(symtable_insert(table, SYM_VAR, name, &inserted), ERR_OK);
+    ASSERT_NE(inserted, nullptr);
+  }
 
-// TEST_F(SymTableTest, LookupReturnsUndefinedForWrongKind) {
-//   Symbol* inserted = nullptr;
-//   Symbol* found = nullptr;
-
-//   ASSERT_EQ(symtable_insert(table, SYM_VAR, "only_variable", &inserted), ERR_OK);
-//   EXPECT_EQ(symtable_lookup(table, SYM_FUNC, "only_variable", &found), ERR_UNDEF);
-// }
-
-// TEST_F(SymTableTest, LookupFindsManySymbolsAfterCollisionsAndGrowth) {
-//   constexpr int symbol_count = 32;
-//   char name[32];
-
-//   for (int index = 0; index < symbol_count; ++index) {
-//     std::snprintf(name, sizeof(name), "item_%d", index);
-//     Symbol* inserted = nullptr;
-//     ASSERT_EQ(symtable_insert(table, SYM_VAR, name, &inserted), ERR_OK);
-//     ASSERT_NE(inserted, nullptr);
-//   }
-
-//   for (int index = 0; index < symbol_count; ++index) {
-//     std::snprintf(name, sizeof(name), "item_%d", index);
-//     Symbol* found = nullptr;
-//     ASSERT_EQ(symtable_lookup(table, SYM_VAR, name, &found), ERR_OK);
-//     ASSERT_NE(found, nullptr);
-//     EXPECT_STREQ(found->name, name);
-//   }
-// }
+  for (int index = 0; index < symbol_count; ++index) {
+    std::snprintf(name, sizeof(name), "item_%d", index);
+    Symbol* found = nullptr;
+    ASSERT_EQ(symtable_lookup(table, SYM_VAR, name, &found), ERR_OK);
+    ASSERT_NE(found, nullptr);
+    EXPECT_STREQ(found->name, name);
+  }
+}
