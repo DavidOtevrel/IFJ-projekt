@@ -129,3 +129,19 @@ TEST_F(SymTableTest, LookupFindsManySymbolsAfterCollisionsAndGrowth) {
     EXPECT_STREQ(found->name, name);
   }
 }
+
+TEST_F(SymTableTest, SymtableDump) {
+  char name[32];
+  Symbol* ret = nullptr;
+
+  for (int i = 1; i < 2; i++) {
+    std::snprintf(name, sizeof(name), "var_%d", i);
+    ASSERT_EQ(symtable_insert(table, SYM_VAR, name, &ret), ERR_OK);
+  }
+
+  for (int i = 1; i < 2; i++) {
+    std::snprintf(name, sizeof(name), "func_%d", i);
+    ASSERT_EQ(symtable_insert(table, SYM_FUNC, name, &ret), ERR_OK);
+  }
+  symtable_dump(table);
+}

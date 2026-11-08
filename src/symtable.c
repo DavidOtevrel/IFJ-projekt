@@ -284,6 +284,145 @@ ErrorCode symtable_lookup(const SymTable* table, const char* name, Symbol** out_
   return ERR_UNDEF;
 }
 
-// void symtable_dump(const SymTable* table) {
-//   //TODO
-// }
+/* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
+/* 
+for transparency: this function was made with the help of llm, because it does not add any functionality to the symbol table
+(only reading and printing Bucket states and Symbol fields to stderr, using trivial traversal and disgusting string syntax)
+it will only ever run during development
+*/
+
+static const char* convert_data_type_enum(DataType type) {
+  switch (type) {
+    case TYPE_UNKNOWN:
+      return "TYPE_UNKNOWN";
+    case TYPE_INT:
+      return "TYPE_INT";
+    case TYPE_DOUBLE:
+      return "TYPE_DOUBLE";
+    case TYPE_STRING:
+      return "TYPE_STRING";
+    case TYPE_UNIT:
+      return "TYPE_UNIT";
+    case TYPE_BOOLEAN:
+      return "TYPE_BOOLEAN";
+    case TYPE_ANY:
+      return "TYPE_ANY";
+  }
+  return "<INVALID_DATA_TYPE>";
+}
+
+static const char* convert_analysis_state_enum(AnalysisState state) {
+  switch (state) {
+    case ANALYSIS_NONE:
+      return "ANALYSIS_NONE";
+    case ANALYSIS_IN_PROGRESS:
+      return "ANALYSIS_IN_PROGRESS";
+    case ANALYSIS_DONE:
+      return "ANALYSIS_DONE";
+  }
+  return "<INVALID_ANALYSIS_STATE>";
+}
+
+static const char* convert_builtin_id_enum(BuiltinId builtin) {
+  switch (builtin) {
+    case BI_NONE:
+      return "BI_NONE";
+    case BI_PRINT:
+      return "BI_PRINT";
+    case BI_READLINE:
+      return "BI_READLINE";
+    case BI_READINT:
+      return "BI_READINT";
+    case BI_READDOUBLE:
+      return "BI_READDOUBLE";
+    case BI_READBOOLEAN:
+      return "BI_READBOOLEAN";
+    case BI_TOSTR:
+      return "BI_TOSTR";
+    case BI_TOINT:
+      return "BI_TOINT";
+    case BI_STRLENGTH:
+      return "BI_STRLENGTH";
+    case BI_SUBSTR:
+      return "BI_SUBSTR";
+    case BI_ORD:
+      return "BI_ORD";
+    case BI_CHR:
+      return "BI_CHR";
+  }
+  return "<INVALID_BUILTIN_ID>";
+}
+
+static void print_symbol_data(const Symbol* s) {
+  const char* name = s->name ? s->name : "(null)";
+
+  if (s->kind == SYM_VAR) {
+    const VarData* v = &s->data.var;
+    fprintf(stderr, "SYM_VAR  %s : %s (id: %d, is_mutable: %d, is_param: %d)\n", name,
+            convert_data_type_enum(v->type), v->unique_id, v->is_mutable, v->is_param);
+    return;
+  }
+
+  const FuncData* f = &s->data.func;
+  fprintf(stderr,
+          "SYM_FUNC %s -> %s (return_explicit: %d, label: %s)\n"
+          "     ├─ flags    : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
+          "     ├─ receiver : %s : %s\n"
+          "     ├─ params   : %d list(s)\n",
+          name, convert_data_type_enum(f->return_type), f->return_explicit,
+          f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
+          convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
+          f->receiver.name ? f->receiver.name : "(null)", convert_data_type_enum(f->receiver.type),
+          f->list_count);
+
+  for (int l = 0; l < f->list_count; l++) {
+    const ParamList* list = &f->lists[l];
+    fprintf(stderr, "     │    [%d] (%d): (", l, list->count);
+    for (int p = 0; p < list->count; p++) {
+      fprintf(stderr, "%s%s: %s", p ? ", " : "",
+              list->params[p].name ? list->params[p].name : "(null)",
+              convert_data_type_enum(list->params[p].type));
+    }
+    fprintf(stderr, ")\n");
+  }
+
+  fprintf(stderr, "     └─ locals   : %d/%d [%p] [", f->local_count, f->local_capacity,
+          (void*)f->locals);
+  for (int l = 0; l < f->local_count; l++) {
+    fprintf(stderr, "%s%p", l ? ", " : "", (void*)f->locals[l]);
+  }
+  fprintf(stderr, "]\n");
+}
+
+/**
+ * @brief prints all contents of a single SymTable to stderr
+ * @param[in] table table to print
+ */
+void single_table_dump(const SymTable* table) {
+  if (!table) return;
+
+  fprintf(stderr, "==== SymTable dump (capacity: %zu, occupied: %zu, tombstones: %zu) ====\n",
+          table->capacity, table->num_occupied, table->num_tombstones);
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    const Bucket* b = &table->buckets[i];
+    fprintf(stderr, "[%zu] ", i);
+
+    if (b->state == BUCKET_EMPTY) {
+      fprintf(stderr, "<EMPTY>\n");
+      continue;
+    }
+    if (b->state == BUCKET_DELETED) {
+      fprintf(stderr, "<DELETED>\n");
+      continue;
+    }
+
+    const Symbol* s = b->symbol;
+    print_symbol_data(s);
+  }
+}
+
+void symtable_dump(const SymTable* table) {
+  single_table_dump(table);
+  // TODO once scopes are implemented, traverse scope list and print each table
+}
