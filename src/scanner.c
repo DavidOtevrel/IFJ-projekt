@@ -15,14 +15,18 @@
  *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString) - DONE
  *   krok 5: retezce (jednoradkove i viceradkove) - DONE
  *   krok 6: komentare (radkove a vnorene bloky) - DONE
- *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT)
+ *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT) - DONE
+ *   --- rozsireni (FUNEXP, BOOLTHEN, CONTROL, VALMEM, INTERPOLATEDS, EXTKW, PARAMLISTS) ---
+ *   krok 8: operatory z rozsireni: '!' (zmena z kroku 2, uz neni chyba), '&&', '||', '<-'
+ *   krok 9: nova klicova slova: Boolean, true, false, for, extension
+ *   krok 10: interpolovane retezce s"..." a s"""...""" (INTERP_* tokeny)
+ *   krok 11: testy pro kroky 8 az 10 a pro zapis 'for' pres vice radku
  */
 
 #include "scanner.h"
 #include "error.h"
 
 #include <assert.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,6 +37,24 @@ static int line_no = 1; // current line number
 #define PUSHBACK_MAX 2
 static int pushback[PUSHBACK_MAX];  // pushed-back characters (stack)
 static int pushback_count = 0;
+
+/* INDENTATION AND LINE STATE */
+
+static int *indent_stack = NULL;            // indentation of open blocks, [0] = 0 means "no block"
+static int indent_cap = 0;                  // allocated size of indent_stack
+static int indent_top = 0;                  // index of the stack top
+static int pending_dedent = 0;              // DEDENT tokens still to be returned
+static int at_line_start = 1;               // next character is the first one on a physical line
+static int line_pending = 0;                // indentation measured, no token was returned yet
+static int line_indent = 0;                 // leading spaces of the current line
+static int line_has_tab = 0;                // leading whitespace of the current line contains a tab
+static int line_has_token = 0;              // a token (other than EOL / INDENT / DEDENT) was returned on this logical line
+static int paren_depth = 0;                 // depth of round brackets (a newline inside them is only whitespace)
+static int cont_pending = 0;                // inside brackets: continuation line measured, no token yet
+static int cont_indent = 0;                 // leading spaces of that continuation line
+static int cont_has_tab = 0;                // its leading whitespace contains a tab
+static int newline_since_token = 0;         // inside brackets: a line end was passed since the last returned token
+static TokenType last_token = TOKEN_EOF;    // last returned token (EOL / INDENT / DEDENT do not count)
 
 /**
  * @brief Reads a character (pushed-back ones first) and counts lines.
@@ -96,8 +118,15 @@ static int peek_char(FILE *in)
 /** @brief Prints a lexical error to stderr and exits with ERR_LEXICAL (1) */
 static void lex_error(const char *msg)
 {
-    fprintf(stderr, "Lexical error on line %d: %s\n", line_no, msg);
+    fprintf(stderr,"Lexical error on line %d: %s\n", line_no, msg);
     exit(ERR_LEXICAL);
+}
+
+/** @brief Prints a syntax error to stderr and exits with ERR_SYNTAX (2)  */
+static void syntax_error(const char *msg)
+{
+    fprintf(stderr,"Syntax error on line %d: %s\n", line_no, msg);
+    exit(ERR_SYNTAX);
 }
 
 /** @brief Prints an out-of-memory error to stderr and exits with ERR_INTERNAL (99). */
@@ -279,6 +308,28 @@ static Token read_at_main(FILE *in)
     }
     unget_char(c, in);
     return make_token(TOKEN_AT_MAIN);
+}
+
+/**
+ * @brief Reads an operator that may be followed by '=' (e.g. '<' or '<=')
+ * 
+ * @param[in] in source file
+ * @param[in] single token type without '='
+ * @param[in] with_eq token type with '='
+ * 
+ * @return the matching token
+ */
+static Token read_op_with_optional_eq(FILE *in, TokenType single, TokenType with_eq)
+{
+    // check next character for '='
+    int c = next_char(in);
+    if (c == '=')
+    {
+        return make_token(with_eq);
+    }
+    // not '=', push back
+    unget_char(c, in);
+    return make_token(single);
 }
 
 /**
@@ -613,72 +664,302 @@ static int skip_block_comment(FILE *in)
 }
 
 /**
- * @brief Reads an operator that may be followed by '=' (e.g. '<' or '<=')
+ * @brief Checks that only whitespace follows a block comment that contains a newline
+ * 
+ * The line end itself is left for the caller, anything else is a lexical error
  * 
  * @param[in] in source file
- * @param[in] single token type without '='
- * @param[in] with_eq token type with '='
- * 
- * @return the matching token
  */
-static Token read_op_with_optional_eq(FILE *in, TokenType single, TokenType with_eq)
+static void expect_end_of_line (FILE *in)
 {
-    // check next character for '='
     int c = next_char(in);
-    if (c == '=')
+    while (c == ' ' || c == '\t') // skip spaces and tabs
     {
-        return make_token(with_eq);
+        c = next_char(in);
     }
-    // not '=', push back
-    unget_char(c, in);
-    return make_token(single);
+    if (c != '\n' && c != EOF)   // non-whitespace error
+    {
+        lex_error("a block comment containing a newline must be followed by the end of the line");
+    }
+    unget_char(c,in);      // leave newline for caller
 }
 
-/* PUBLIC INTERFACE */
+/* INDENTATION */
 
 /**
- * @brief Returns the next token from the source file
+ * @brief Measures the leading spaces of a new physical line
  * 
- * White space (space, tab, newline) and comments are skipped, line ends are not
- * tokens yet (the EOL rule is used from step 7). 
- * Exits with ERR_LEXICAL (1) on a character that is not supported yet.
+ * A tab is only remembered (it is an error on a non-empty line)
  * 
- * @param[in] input source file opened for reading
- * @param[in] rule how a line end is treated (not used yet)
- * 
- * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
+ * @param[in] in source file
  */
-Token get_token(FILE *input, EOLRule rule)
+static void measure_indentation(FILE *in)
 {
-    (void)rule; // line ends are handled in step 7
+    at_line_start = 0;
+    line_pending = 1;
+    line_indent = 0;
+    line_has_tab = 0;
 
+    int c = next_char(in);
+    while (c == ' ' || c == '\t')
+    {
+        if (c == ' ')
+        {
+            line_indent++;
+        }
+        else
+        {
+            line_has_tab = 1;
+        }
+        c = next_char(in);
+    }
+    unget_char(c, in);  // the first character after the indentation is not ours
+}
+
+/** @brief Creates the stack of indentation levels (level 0 = no block is always at the bottom) */
+static void indent_init(void)
+{
+    indent_cap = 16;
+    indent_stack = malloc((size_t)indent_cap * sizeof(int));
+    if (indent_stack == NULL)
+    {
+        internal_error();
+    }
+    indent_stack[0] = 0;
+    indent_top = 0;
+}
+
+/**
+ * @brief Pushes a new indentation level, the stack grows when it is full
+ *
+ * @param[in] level number of leading spaces of the new block 
+ */
+static void indent_push(int level)
+{
+    if (indent_top + 1 >= indent_cap)
+    {
+        int new_cap = indent_cap * 2;
+        int *tmp = realloc(indent_stack,(size_t)new_cap * sizeof(int));
+        if(tmp == NULL)
+        {
+            free(indent_stack);
+            internal_error();
+        }
+        indent_stack = tmp;
+        indent_cap = new_cap;
+    }
+    indent_top++;
+    indent_stack[indent_top] = level;
+}
+
+/**
+ * @brief Inside brackets: measures the leading spaces of a continuation line
+ * 
+ * The line must be indented more than the start of the logical line
+ * This is checked at its first token (empty and comment-only lines are ignored)
+ * 
+ * @param[in] in source file
+ */
+static void measure_continuation(FILE *in)
+{
+    cont_pending = 1;
+    cont_indent = 0;
+    cont_has_tab = 0;
+
+    int c = next_char(in);
+    while (c == ' ' || c == '\t')
+    {
+        if (c == ' ')
+        {
+            cont_indent++;
+        }
+        else
+        {
+            cont_has_tab = 1;
+        }
+        c = next_char(in);
+    }
+    unget_char(c, in);
+}
+
+/**
+ * @brief Compares the indentation of the current line with the stack of open blocks
+ * 
+ * @return TOKEN_INDENT, TOKEN_DEDENT (further ones are stored in pending_dedent), or -1 if nothing changes 
+ */
+static int indentation_changes(void)
+{
+    if (line_has_tab)
+    {
+        lex_error("tab character in the indentation");
+    }
+
+    if (line_indent > indent_stack[indent_top]) // deeper -> a new block starts
+    {
+        indent_push(line_indent);
+        return TOKEN_INDENT;
+    }
+
+    if (line_indent < indent_stack[indent_top]) // shallower -> close blocks until the level matches
+    {
+        int closed = 0;
+        while (indent_top > 0 && indent_stack [indent_top] > line_indent)
+        {
+            indent_top--;
+            closed++;
+        }
+
+        if (indent_stack[indent_top] != line_indent) // there is no block with this indentation
+        {
+            lex_error("inconsistent indentation");
+        }
+        pending_dedent = closed -1; // the first DEDENT is returned right now
+        return TOKEN_DEDENT;
+    }
+    return -1;
+}
+
+/* TOKEN SCANNING */
+
+/**
+ * @brief Reads the next token, line ends and indentation are handled according to the EOL rule
+ * 
+ * @param[in] input source file
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ * 
+ * @return next token (including EOL, INDENT and DEDENT) 
+ */
+static Token scan_token(FILE*input, EOLRule rule)
+{
     int c;  // int, not char: must also fit EOF (-1)
 
-    // skip white space and comments
+    if (indent_stack == NULL)
+    {
+        indent_init();
+    }
+
+    if (pending_dedent > 0) // DEDENTs of the previous line that have not been returned yet
+    {
+        pending_dedent--;
+        return make_token(TOKEN_DEDENT);
+    }
+
+    // skip whitespace, comments and empty lines; line ends follow the EOL rule
     while (1)
     {
+        if (at_line_start)
+        {
+            measure_indentation(input);
+        }
+
         c = next_char(input);
 
-        if (c == ' ' || c == '\t' || c == '\n')
+        if (c== ' ' || c == '\t')
         {
             continue;
         }
 
+        // the last logical line may end with EOF instead of a newline (LF or EOF)
+        int virtual_end = (c == EOF && line_has_token && paren_depth == 0);
+
+        if (c == '\n' || virtual_end)
+        {
+            if (paren_depth > 0 ) // inside brackets a newline is only whitespace
+            {
+                newline_since_token = 1;
+                measure_continuation(input);
+                continue;
+            }
+    
+
+            int had_token = line_has_token;
+            line_has_token = 0;
+            line_pending = 0;
+            at_line_start = 1;
+
+           if (!had_token) // an empty line is never a line end
+            {
+                continue;
+            }
+
+            // end of a non-empty logical line 
+            if (rule == EOL_FORBIDDEN) // line end not allowed here
+            {
+                syntax_error("end of line is not allowed here");
+            }
+
+            if(rule == EOL_REQUIRED) // line end required, return it
+            {
+                Token eol =make_token(TOKEN_EOL);
+                eol.line = virtual_end ? line_no : line_no - 1; // a real newline has already been counted
+                return eol; 
+            }  
+            continue; // EOL_OPTIONAL: skipped like whitespace
+        }
+
+        if (c == EOF)
+        {
+            if (indent_top > 0) // close all blocks that are still open
+            {
+                pending_dedent = indent_top - 1;
+                indent_top = 0;
+                return make_token(TOKEN_DEDENT);
+            }
+            return make_token(TOKEN_EOF);
+        }
+    
         if (c == '/')
         {
             int n = peek_char(input);
-            if (n == '/')   // line comment, the newline after it is skipped as white space
+            if (n == '/')   // line comment, the newline after it is handled above
             {
                 next_char(input);
                 skip_line_comment(input);
                 continue;
-            }
+            } 
 
-            if (n == '*')   // block comment (may be nested)
+            if (n == '*')    // block comment
             {
                 next_char(input);
-                skip_block_comment(input);
+                if (skip_block_comment(input))  // it contains a newline -> acts as the end of a line
+                {
+                    if (paren_depth > 0)
+                    {
+                        newline_since_token = 1;
+                    }
+                    else
+                    {
+                        expect_end_of_line(input); // nothing but whitespace may follow, the newline itself is handled above
+                    }
+                }
                 continue;
+            }
+        }
+
+        // c is the first character of a real token
+        if (cont_pending) // a continuation line inside brackets
+        {
+            cont_pending = 0;
+            if(cont_has_tab)
+            {
+                lex_error("tab character in the indentation");
+            }
+            // it must be indented more than the logical line; a closing bracket may stand at the same level
+            if (cont_indent <= line_indent && c != ')')
+            {
+                lex_error("a line continued inside brackets must be indented more than the start of the logical line");
+            }
+        }
+
+        // the indentation of the line decides on the INDENT / DEDENT
+        if (line_pending)
+        {
+            line_pending = 0;
+            int change = indentation_changes();
+            if (change != -1)
+            {
+                unget_char(c, input); // the token itself is read by the next call
+                return make_token((TokenType)change);
             }
         }
         break;
@@ -686,7 +967,7 @@ Token get_token(FILE *input, EOLRule rule)
 
     if (is_id_start(c))
     {
-        return read_word(input, c);
+        return read_word(input,c);
     }
 
     // number starting with a digit: give the digit back, read_number reads the whole lexeme
@@ -696,10 +977,7 @@ Token get_token(FILE *input, EOLRule rule)
         return read_number(input);
     }
 
-    switch (c)
-    {
-        case EOF: return make_token(TOKEN_EOF);
-
+    switch (c){
         case '@': return read_at_main(input);
 
         // string literals dispatch: "", "...", or """..."""
@@ -726,8 +1004,20 @@ Token get_token(FILE *input, EOLRule rule)
         }
 
         // single-character tokens
-        case '(': return make_token(TOKEN_LPAR);
-        case ')': return make_token(TOKEN_RPAR);
+        case '(':
+            paren_depth++; 
+            return make_token(TOKEN_LPAR);
+        case ')':
+            // a trailing comma is allowed only if a line end stands between it and the bracket
+            if (last_token == TOKEN_COMMA && !newline_since_token)
+            {
+                syntax_error("a comma before ')' must be followed by a line end");
+            } 
+            if (paren_depth > 0)
+            {
+                paren_depth--;
+            }
+            return make_token(TOKEN_RPAR);
         case ',': return make_token(TOKEN_COMMA);
         case ':': return make_token(TOKEN_COLON);
         case ';': return make_token(TOKEN_SEMICOLON);
@@ -735,13 +1025,14 @@ Token get_token(FILE *input, EOLRule rule)
         case '.':
             if (is_digit(peek_char(input)))
             {
-                unget_char('.', input);
+                unget_char ('.', input);
                 return read_number(input);
             }
-            return make_token(TOKEN_DOT);
+             return make_token(TOKEN_DOT);
         case '+': return make_token(TOKEN_PLUS);
         case '-': return make_token(TOKEN_MINUS);
         case '*': return make_token(TOKEN_MUL);
+
         // comments are skipped above, a '/' that gets here is division
         case '/': return make_token(TOKEN_DIV);
 
@@ -753,7 +1044,8 @@ Token get_token(FILE *input, EOLRule rule)
         // standalone '!' is not valid in the basic specification; only '!=' is valid
         case '!':
         {
-            if (next_char(input) == '=')
+            int next = next_char(input);
+            if(next == '=')
             {
                 return make_token(TOKEN_NEQ);
             }
@@ -762,19 +1054,51 @@ Token get_token(FILE *input, EOLRule rule)
         }
 
         // anything else is not yet supported -> lexical error
-        default:
-        {
+        default:{
             char msg[64];
             snprintf(msg, sizeof msg, "unknown character (ASCII code %d)", c);
             lex_error(msg);
         }
     }
     // never reached (lex_error exits), but the function must return a value
-    return make_token(TOKEN_EOF);
+    return make_token(TOKEN_EOF);  
+}
+
+/* PUBLIC INTERFACE */
+
+/**
+ * @brief Returns the next token from the source file
+ * 
+ * Exits with ERR_LEXICAL (1) on a lexical error, ERR_SYNTAX (2) on a syntax error.
+ * 
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ * 
+ * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
+ */
+Token get_token(FILE *input, EOLRule rule)
+{
+    Token t = scan_token(input, rule);
+
+    if (rule == EOL_REQUIRED && t.type != TOKEN_EOL) // the parser demanded a line end
+    {
+        free_token(&t);
+        syntax_error("end of line expected");
+    }
+
+    // remember the last token
+    if (t.type != TOKEN_EOL && t.type != TOKEN_INDENT && t.type != TOKEN_DEDENT && t.type != TOKEN_EOF)
+    {
+        line_has_token = 1;
+        last_token = t.type;
+        newline_since_token = 0;
+    }
+    return t;
+
 }
 
 /**
- * @brief Frees the string held by the token
+ * @brief Frees the string held by the token (identifiers, strings, interpolation parts)
  * 
  * Safe for tokens without a string and for repeated calls on the same token
  * 
