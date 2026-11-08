@@ -90,15 +90,18 @@ static uint64_t fnv1a_hash(const char* name) {
  * 
  * @param[in] capacity current allocated capacity of the hash table
  * @param[in] name string to be hashed and used to index the table
- * @return index of the bucket corresponding to the hashed name
+ * @param[out] out_idx table index return
+ * @return true on success, false on invalid args
  */
-static size_t get_probe_start_idx(size_t capacity, const char* name) {
+static bool get_probe_start_idx(size_t capacity, const char* name, size_t* out_idx) {
   if (capacity == 0 || name == NULL) {
-    return (size_t)-1;
+    return false;
   }
-
   uint64_t hash = fnv1a_hash(name);
-  return (size_t)(hash % capacity);
+
+  // <=> %capacity (must be 2ˆn)
+  *out_idx = (size_t)(hash & (capacity - 1));
+  return true;
 }
 
 /**
@@ -124,9 +127,12 @@ static Bucket* perform_linear_probing(const SymTable* table, const char* name) {
   }
 
   Bucket* first_tombstone_bucket = NULL;
-  size_t start_idx = get_probe_start_idx(table->capacity, name);
+  size_t start_idx;
+  if (!get_probe_start_idx(table->capacity, name, &start_idx)) return NULL;
+
   for (size_t i = 0; i < table->capacity; i++) {
-    size_t current_idx = (start_idx + i) % table->capacity;
+    // <=> %capacity (must be 2ˆn)
+    size_t current_idx = (start_idx + i) & (table->capacity - 1);
     Bucket* current_bucket = &(table->buckets[current_idx]);
 
     if (current_bucket->state == BUCKET_EMPTY) {
@@ -171,9 +177,13 @@ static bool symtable_resize(SymTable* table) {
 
   for (size_t i = 0; i < old_capacity; i++) {
     if (old_buckets[i].state == BUCKET_OCCUPIED) {
-      size_t start_idx = get_probe_start_idx(table->capacity, old_buckets[i].symbol->name);
+      size_t start_idx;
+      if (!get_probe_start_idx(table->capacity, old_buckets[i].symbol->name, &start_idx))
+        return NULL;
+
       for (size_t j = 0; j < table->capacity; j++) {
-        size_t current_idx = (start_idx + j) % table->capacity;
+        // <=> %capacity (must be 2ˆn)
+        size_t current_idx = (start_idx + j) & (table->capacity - 1);
 
         if (table->buckets[current_idx].state == BUCKET_EMPTY) {
           table->buckets[current_idx] = old_buckets[i];
