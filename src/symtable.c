@@ -102,14 +102,23 @@ static size_t get_probe_start_idx(size_t capacity, const char* name) {
 }
 
 /**
- * @brief performs linear probing lookup for a matching symbol, or the best available insertion bucket
+ * @brief performs linear probing lookup for a matching symbol, or the best insertion-ready bucket
+ * 
+ * semantics of the returned bucket based on it's state:
+ * - for insert-like:
+ *    - OCCUPIED bucket with matching name => redefinition
+ *    - EMPTY/(first)DELETED => insertion location
+ * - for lookup-like:
+ *    - OCCUPIED bucket with matching name => found
+ *    - EMPTY/(first)DELETED => not found
+ * - NULL only on incorrect args or memory errors
+ *    - (a situation of matching OCCUPIED not found && no EMPTY/DELETED buckets present cannot happen due to resize/rehash)
  * 
  * @param[in] table pointer to the table
- * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
  * @param[in] name name of the symbol
- * @return pointer to matching bucket (OCCUPIED), bucket where a new symbol should be inserted (EMPTY/DELETED), or NULL if neither is found
+ * @return pointer to a bucket (OCCUPIED if match found, EMPTY/(first)DELETED otherwise), NULL on errors
  */
-static Bucket* perform_linear_probing(const SymTable* table, SymbolKind kind, const char* name) {
+static Bucket* perform_linear_probing(const SymTable* table, const char* name) {
   if (!table || table->capacity == 0 || !name) {
     return NULL;
   }
@@ -131,14 +140,14 @@ static Bucket* perform_linear_probing(const SymTable* table, SymbolKind kind, co
       continue;
     }
 
-    if (current_bucket->state == BUCKET_OCCUPIED && current_bucket->symbol->kind == kind &&
+    if (current_bucket->state == BUCKET_OCCUPIED &&
         strcmp(current_bucket->symbol->name, name) == 0) {
       return current_bucket;
     }
   }
 
   // fallback if no empty bucket is found (should never happen due to resize)
-  return NULL;
+  return first_tombstone_bucket;
 }
 
 /**
@@ -222,43 +231,46 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
   }
 
   *out_symbol = NULL;
-  Bucket* insertion_bucket = perform_linear_probing(table, kind, name);
+  Bucket* probing_result_bucket = perform_linear_probing(table, name);
+  if (!probing_result_bucket) return ERR_INTERNAL;
 
-  if (insertion_bucket->state == BUCKET_OCCUPIED) {
-    // probing returned matching OCCUPIED bucket => redefinition
+  if (probing_result_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned OCCUPIED bucket with matching name => redefinition
     return ERR_REDEF;
   }
 
+  // probing returned EMPTY/(first)DELETED bucket => insert there
   Symbol* new_symbol = symbol_init(kind, name);
   if (!new_symbol) return ERR_INTERNAL;
-  if (insertion_bucket->state == BUCKET_DELETED) {
+  if (probing_result_bucket->state == BUCKET_DELETED) {
     table->num_tombstones--;
   }
   table->num_occupied++;
 
-  insertion_bucket->symbol = new_symbol;
-  insertion_bucket->state = BUCKET_OCCUPIED;
+  probing_result_bucket->symbol = new_symbol;
+  probing_result_bucket->state = BUCKET_OCCUPIED;
 
   *out_symbol = new_symbol;
 
   return ERR_OK;
 }
 
-ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
-                          Symbol** out_symbol) {
+ErrorCode symtable_lookup(const SymTable* table, const char* name, Symbol** out_symbol) {
   if (!table || table->capacity == 0 || !name || !out_symbol) {
     return ERR_INTERNAL;
   }
 
   *out_symbol = NULL;
-  Bucket* found_bucket = perform_linear_probing(table, kind, name);
+  Bucket* probing_result_bucket = perform_linear_probing(table, name);
+  if (!probing_result_bucket) return ERR_INTERNAL;
 
-  if (found_bucket->state == BUCKET_OCCUPIED) {
-    // probing returned matching OCCUPIED bucket => return
-    *out_symbol = found_bucket->symbol;
+  if (probing_result_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned OCCUPIED bucket with matching name => return it
+    *out_symbol = probing_result_bucket->symbol;
     return ERR_OK;
   }
 
+  // probing returned EMPTY/(first)DELETED bucket => symbol undefined
   return ERR_UNDEF;
 }
 

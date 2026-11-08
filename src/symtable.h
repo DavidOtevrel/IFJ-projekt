@@ -142,19 +142,17 @@ void symtable_destroy(SymTable* table);
 ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Symbol** out_symbol);
 
 /**
- * @brief performs a lookup for symbol
+ * @brief performs lookup for a symbol with matching name
  *
  * SYM_VAR - current scope outwards to global (innermost match wins)
  * SYM_FUNC - global scope
  *
  * @param[in] table pointer to symtable
- * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
  * @param[in] name name of symbol to find
  * @param[out] out_symbol pointer to found symbol
  * @return ERR_OK on success, ERR_UNDEF if not found
  */
-ErrorCode symtable_lookup(const SymTable* table, SymbolKind kind, const char* name,
-                          Symbol** out_symbol);
+ErrorCode symtable_lookup(const SymTable* table, const char* name, Symbol** out_symbol);
 
 /* ==== Scopes ==== */
 
