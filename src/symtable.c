@@ -32,6 +32,62 @@ struct SymTable {
   size_t num_tombstones;  // leftover tombstones after deletion
 };
 
+/**
+ * @brief allocates resources for a symbol, fills in already known data
+ * 
+ * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
+ * @param[in] name name of new symbol
+ * @return pointer to initialized symbol, NULL on failure (=>ERR_INTERNAL by caller)
+ */
+static Symbol* symbol_init(SymbolKind kind, const char* name) {
+  if (name == NULL) return NULL;
+
+  Symbol* new_symbol = calloc(1, sizeof(Symbol));
+  if (!new_symbol) return NULL;
+
+  new_symbol->kind = kind;
+
+  new_symbol->name = malloc(strlen(name) + 1);
+  if (!new_symbol->name) {
+    free(new_symbol);
+    return NULL;
+  }
+  strcpy(new_symbol->name, name);
+
+  return new_symbol;
+}
+
+/**
+ * @brief frees any allocated resources of a symbol
+ * 
+ * @param[in] symbol symbol to be destroyed
+ */
+static void symbol_destroy(Symbol* symbol) {
+  if (!symbol) return;
+
+  free(symbol->name);
+
+  if (symbol->kind == SYM_FUNC) {
+    FuncData* function = &symbol->data.func;
+    free(function->label);
+
+    for (int i = 0; i < function->list_count; i++) {
+      ParamList* list = &function->lists[i];
+
+      for (int j = 0; j < list->count; j++) {
+        free(list->params[j].name);
+      }
+
+      free(list->params);
+    }
+
+    free(function->lists);
+    free(function->receiver.name);
+    free(function->locals);  // locals themselves are not deleted (only the references)
+  }
+  free(symbol);
+}
+
 ErrorCode symtable_create(SymTable** out_table) {
   if (out_table == NULL) return ERR_INTERNAL;
 
@@ -56,7 +112,7 @@ void symtable_destroy(SymTable* table) {
 
   for (size_t i = 0; i < table->capacity; i++) {
     if (table->buckets[i].state == BUCKET_OCCUPIED) {
-      // TODO symbol destructor
+      symbol_destroy(table->buckets[i].symbol);
     }
   }
 
@@ -196,31 +252,6 @@ static bool symtable_resize(SymTable* table) {
 
   free(old_buckets);
   return true;
-}
-
-/**
- * @brief allocates resources for a symbol, fills in already known data
- * 
- * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
- * @param[in] name name of new symbol
- * @return pointer to initialized symbol, NULL on failure (=>ERR_INTERNAL by caller)
- */
-static Symbol* symbol_init(SymbolKind kind, const char* name) {
-  if (name == NULL) return NULL;
-
-  Symbol* new_symbol = calloc(1, sizeof(Symbol));
-  if (!new_symbol) return NULL;
-
-  new_symbol->kind = kind;
-
-  new_symbol->name = malloc(strlen(name) + 1);
-  if (!new_symbol->name) {
-    free(new_symbol);
-    return NULL;
-  }
-  strcpy(new_symbol->name, name);
-
-  return new_symbol;
 }
 
 /*
