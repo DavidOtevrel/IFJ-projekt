@@ -3,7 +3,7 @@
  * @file scanner.h
  * 
  * @brief Lexical analyzer - token types and scanner interface.
- * @author Johana Zatloukalova xzatloj00
+ * @author Johana Zatloukalova - xzatloj00
  */
 
 #ifndef SCANNER_H
@@ -23,7 +23,8 @@ typedef enum {
     TOKEN_IDENTIFIER,      /**< name in Token::str = name */
     TOKEN_INT_LITERAL,     /**< value in Token::value.i */
     TOKEN_DOUBLE_LITERAL,  /**< value in Token::value.d */
-    TOKEN_STRING_LITERAL,  /**< content in Token::str, escape sequence already processed (single-line and multiple '"""') */
+    TOKEN_STRING_LITERAL,  /**< content in Token::str; escape sequence are already processed in single-line literals,
+                                 and multiple literals ('"""') are taken literally) */
 
     // keywords
     TOKEN_KW_DEF,
@@ -100,8 +101,9 @@ typedef struct {
 /** 
  * @brief Tells the scanner how to treat a line end at the current position.
  * 
- * A line comment and a block comment containing a new line end, 
- * empty line never do. The end of the file counts as a line end too.
+ * A line end is the end of a non-empty logical line: an LF or the end of the file,
+ * a block comment containing a new line counts as one too.
+ * Empty lines (only whitespace or comments) are never a line end.
  */
 typedef enum{
     EOL_FORBIDDEN,  //**< line end is a syntax error (exit code 2) */  
@@ -112,11 +114,13 @@ typedef enum{
 /**
  * @brief Reads the next token from the source file.
  * 
- * On lexical error prints a message to stderr and exits with code 1.
+ * On lexical error prints a message to stderr and exits with code 1,
+ * on a syntax error (e.g. a line end where the rule does not allow it) with code 2.
  * 
  * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
  * 
- * @return next token (TOKEN_EOF at the end of the file)
+ * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
  */
 Token get_token(FILE *input, EOLRule rule);
 
