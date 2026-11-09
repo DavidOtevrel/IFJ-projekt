@@ -21,7 +21,7 @@ typedef enum BucketState { BUCKET_EMPTY = 0, BUCKET_OCCUPIED, BUCKET_DELETED } B
 // symbol = the actual data inside a bucket (the what)
 typedef struct Bucket {
   Symbol* symbol;  // name (=key) accessible by 'bucket->symbol->name'
-  // TODO: store hash after it is (re)calculated, use instead of strcmp
+  // TODO: store hash after it is (re)calculated, compare instead of strcmp
   BucketState state;
 } Bucket;
 
@@ -32,30 +32,8 @@ struct SymTable {
   size_t num_tombstones;  // leftover tombstones after deletion
 };
 
-/**
- * @brief allocates resources for a symbol, fills in already known data
- * 
- * @param[in] kind if symbol is SYM_VAR or SYM_FUNC
- * @param[in] name name of new symbol
- * @return pointer to initialized symbol, NULL on failure (=>ERR_INTERNAL by caller)
- */
-static Symbol* symbol_init(SymbolKind kind, const char* name) {
-  if (name == NULL) return NULL;
-
-  Symbol* new_symbol = calloc(1, sizeof(Symbol));
-  if (!new_symbol) return NULL;
-
-  new_symbol->kind = kind;
-
-  new_symbol->name = malloc(strlen(name) + 1);
-  if (!new_symbol->name) {
-    free(new_symbol);
-    return NULL;
-  }
-  strcpy(new_symbol->name, name);
-
-  return new_symbol;
-}
+// TODO: move to structure holding scoped symtables
+static int var_unique_id_counter = 1; /**< incrementing counter for variable unique_id */
 
 /**
  * @brief frees any allocated resources of a symbol
@@ -96,8 +74,7 @@ ErrorCode symtable_create(SymTable** out_table) {
   if (table == NULL) return ERR_INTERNAL;
 
   table->capacity = INIT_TABLE_SIZE;
-  table->buckets =
-      calloc(table->capacity, sizeof(Bucket));  // each state set as BUCKET_EMPTY (=enum 0)
+  table->buckets = calloc(table->capacity, sizeof(Bucket));
   if (table->buckets == NULL) {
     free(table);
     return ERR_INTERNAL;
@@ -105,6 +82,7 @@ ErrorCode symtable_create(SymTable** out_table) {
 
   *out_table = table;
   return ERR_OK;
+  // TODO: insert builtin functions
 }
 
 void symtable_destroy(SymTable* table) {
@@ -235,7 +213,7 @@ static bool symtable_resize(SymTable* table) {
     if (old_buckets[i].state == BUCKET_OCCUPIED) {
       size_t start_idx;
       if (!get_probe_start_idx(table->capacity, old_buckets[i].symbol->name, &start_idx))
-        return NULL;
+        return false;
 
       for (size_t j = 0; j < table->capacity; j++) {
         // <=> %capacity (must be 2ˆn)
@@ -254,16 +232,21 @@ static bool symtable_resize(SymTable* table) {
   return true;
 }
 
-/*
- * linear probing (cache friendly)
- * hash = FNV-1a
- * 2ˆn capacity
- * max load (0.5-0.7) -> 0.66 = 2/3 capacity 
-*/
-ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Symbol** out_symbol) {
+/**
+ * @brief helper function, which inserts a generic symbol to the symtable
+ * 
+ * @param[in,out] table pointer to symtable
+ * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
+ * @param[in] name name of the symbol
+ * @param[out] out_symbol pointer to inserted symbol
+ * @return ERR_OK on success, ERR_REDEF if symbol already exists, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name,
+                                 Symbol** out_symbol) {
   if (!table || !name || !out_symbol) {
     return ERR_INTERNAL;
   }
+  *out_symbol = NULL;
 
   // resize if inserted symbol would cross 2/3 load factor
   // TODO: check only num_occupied here, check num_tombstones inside symtable_delete()
@@ -271,7 +254,6 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
     if (!symtable_resize(table)) return ERR_INTERNAL;
   }
 
-  *out_symbol = NULL;
   Bucket* probing_result_bucket = perform_linear_probing(table, name);
   if (!probing_result_bucket) return ERR_INTERNAL;
 
@@ -281,8 +263,17 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
   }
 
   // probing returned EMPTY/(first)DELETED bucket => insert there
-  Symbol* new_symbol = symbol_init(kind, name);
+  // allocate generic symbol (set only name+kind)
+  Symbol* new_symbol = calloc(1, sizeof(Symbol));
   if (!new_symbol) return ERR_INTERNAL;
+  new_symbol->kind = kind;
+  new_symbol->name = malloc(strlen(name) + 1);
+  if (!new_symbol->name) {
+    free(new_symbol);
+    return ERR_INTERNAL;
+  }
+  strcpy(new_symbol->name, name);
+
   if (probing_result_bucket->state == BUCKET_DELETED) {
     table->num_tombstones--;
   }
@@ -293,6 +284,62 @@ ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Sy
 
   *out_symbol = new_symbol;
 
+  return ERR_OK;
+}
+
+ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
+                              Symbol** out_symbol) {
+  if (!table || !name) return ERR_INTERNAL;
+  Symbol* new_var = NULL;
+
+  ErrorCode err = symtable_insert(table, SYM_VAR, name, &new_var);
+  if (err != ERR_OK) return err;
+
+  new_var->data.var.type = type;
+  new_var->data.var.is_mutable = is_mutable;
+  new_var->data.var.unique_id = var_unique_id_counter++;
+
+  if (out_symbol) *out_symbol = new_var;
+  return ERR_OK;
+}
+
+/**
+ * @brief helper LABEL generation for function symbols
+ * @param[in] name the function's name
+ * @param[in] is_main true if function @main
+ * @return LABEL string, NULL on allocation error
+ */
+static char* generate_func_label(const char* name, bool is_main) {
+  // TODO: ask codegen if this label format is correct
+  const char* fn_prefix = is_main ? "" : "fn";
+  const char* fn_name = is_main ? "main" : name;
+
+  char* label = malloc(strlen(fn_prefix) + strlen("$") + strlen(fn_name) + 1);
+  if (!label) return NULL;
+  sprintf(label, "%s$%s", fn_prefix, fn_name);
+  return label;
+}
+
+ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType return_type,
+                               bool is_main, Symbol** out_symbol) {
+  if (!table || !name) return ERR_INTERNAL;
+  Symbol* new_func = NULL;
+
+  char* label = generate_func_label(name, is_main);
+  if (!label) return ERR_INTERNAL;
+
+  ErrorCode err = symtable_insert(table, SYM_FUNC, name, &new_func);
+  if (err != ERR_OK) {
+    free(label);
+    return err;
+  }
+
+  new_func->data.func.return_type = return_type;
+  new_func->data.func.is_main = is_main;
+  new_func->data.func.return_explicit = (return_type != TYPE_UNKNOWN);
+  new_func->data.func.label = label;
+
+  if (out_symbol) *out_symbol = new_func;
   return ERR_OK;
 }
 

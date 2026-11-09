@@ -26,7 +26,7 @@ typedef enum SymbolKind { SYM_VAR, SYM_FUNC } SymbolKind;
 /** @brief variable-specific symbol data */
 typedef struct VarData {
   DataType type;  // var types cannot be overwritten after definition
-  int unique_id;  // generated name for codegen (LF@<name>$<unique_id>)
+  int unique_id;  // for codegen var name construction (LF/TF@<name>$<unique_id>)
 
   bool is_mutable;  // var => true; val, param, for-variable => false (err 7)
   bool is_param;
@@ -131,15 +131,34 @@ void symtable_destroy(SymTable* table);
 /* ==== Generic functions ==== */
 
 /**
- * @brief inserts a new symbol to the symtable
- *
+ * @brief inserts a new variable symbol (SYM_VAR) to the table
+ * 
+ * all symbol data set at insert
+ * 
  * @param[in,out] table pointer to symtable
- * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
- * @param[in] name name of the symbol
- * @param[out] out_symbol pointer to inserted symbol
+ * @param[in] name name of the variable
+ * @param[in] type variable type (TYPE_UNKNOWN if implicit)
+ * @param[in] is_mutable var = true, val = false
+ * @param[out] out_symbol inserted symbol passed out via pointer (can be NULL)
  * @return ERR_OK on success, ERR_REDEF if symbol already exists, ERR_INTERNAL on alloc failure
  */
-ErrorCode symtable_insert(SymTable* table, SymbolKind kind, const char* name, Symbol** out_symbol);
+ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
+                              Symbol** out_symbol);
+
+/**
+ * @brief inserts a new function symbol (SYM_FUNC) to the table
+ * 
+ * must use add_param_list() and add_param() afterwards to populate parameters
+ * 
+ * @param[in,out] table pointer to symtable
+ * @param[in] name name of the function
+ * @param[in] return_type return type (TYPE_UNKNOWN if implicit)
+ * @param[in] is_main true if function is @main
+ * @param[out] out_symbol inserted symbol passed out via pointer (can be NULL)
+ * @return ERR_OK on success, ERR_REDEF if symbol already exists, ERR_INTERNAL on alloc failure
+ */
+ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType return_type,
+                               bool is_main, Symbol** out_symbol);
 
 /**
  * @brief performs lookup for a symbol with matching name
@@ -236,11 +255,12 @@ ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataTyp
  * @param[in] recv_name name of extension receiver
  * @param[in] recv_type type of extension receiver
  * @param[in] name method name
+ * @param[in] return_type return type (UNKNOWN if implicit)
  * @param[out] out_symbol new function symbol with is_extension set
  * @return ERR_OK on success, ERR_REDEF if pair already exists, ERR_INTERNAL on alloc failure
  */
 ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv_type,
-                           const char* name, Symbol** out_symbol);
+                           const char* name, DataType return_type, Symbol** out_symbol);
 
 /**
  * @brief finds an extension method by receiver type and name
