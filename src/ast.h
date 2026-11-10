@@ -12,6 +12,7 @@
 
 #include "error.h"
 #include "symtable.h"
+#include "types.h"
 
 // Expression data types
 
