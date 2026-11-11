@@ -161,17 +161,28 @@ ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType retur
                                bool is_main, Symbol** out_symbol);
 
 /**
- * @brief performs lookup for a symbol with matching name
+ * @brief performs lookup for a variable with matching name
  *
- * SYM_VAR - current scope outwards to global (innermost match wins)
- * SYM_FUNC - global scope
+ * walks from the table's current scope outwards to global (innermost match wins)
  *
  * @param[in] table pointer to symtable
  * @param[in] name name of symbol to find
  * @param[out] out_symbol pointer to found symbol
  * @return ERR_OK on success, ERR_UNDEF if not found
  */
-ErrorCode symtable_lookup(const SymTable* table, const char* name, Symbol** out_symbol);
+ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** out_symbol);
+
+/**
+ * @brief performs lookup for a function with matching name
+ *
+ * only searches the table's global scope
+ *
+ * @param[in] table pointer to symtable
+ * @param[in] name name of symbol to find
+ * @param[out] out_symbol pointer to found symbol
+ * @return ERR_OK on success, ERR_UNDEF if not found
+ */
+ErrorCode symtable_lookup_func(const SymTable* table, const char* name, Symbol** out_symbol);
 
 /* ==== Scopes ==== */
 
@@ -194,7 +205,7 @@ ErrorCode symtable_scope_push(SymTable* table);
  *
  * @param[in,out] table pointer to symtable
  */
-void symtable_scope_pop(SymTable* table);
+ErrorCode symtable_scope_pop(SymTable* table);
 
 /* ==== Function bodies ==== */
 
