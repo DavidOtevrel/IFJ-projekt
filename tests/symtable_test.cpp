@@ -22,7 +22,14 @@ TEST(SymTableLifeCycleTest, CreateTable) {
   SymTable* table = nullptr;
   EXPECT_EQ(symtable_create(&table), ERR_OK);
   ASSERT_NE(table, nullptr);
+  symtable_destroy(table);
 }
+
+TEST(SymTableLifeCycleTest, RejectsNullCreateOutput) {
+  EXPECT_EQ(symtable_create(nullptr), ERR_INTERNAL);
+}
+
+TEST(SymTableLifeCycleTest, DestroyAcceptsNull) { symtable_destroy(nullptr); }
 
 TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
   SymTable* table = nullptr;
@@ -39,21 +46,49 @@ TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
 TEST_F(SymTableTest, InsertReturnsInitializedVariableSymbol) {
   Symbol* inserted = nullptr;
 
-  ASSERT_EQ(symtable_insert_var(table, "counter", TYPE_UNKNOWN, false, &inserted), ERR_OK);
+  ASSERT_EQ(symtable_insert_var(table, "counter", TYPE_DOUBLE, true, &inserted), ERR_OK);
   ASSERT_NE(inserted, nullptr);
   EXPECT_EQ(inserted->kind, SYM_VAR);
   ASSERT_NE(inserted->name, nullptr);
   EXPECT_STREQ(inserted->name, "counter");
+  EXPECT_EQ(inserted->data.var.type, TYPE_DOUBLE);
+  EXPECT_TRUE(inserted->data.var.is_mutable);
+  EXPECT_FALSE(inserted->data.var.is_param);
+  EXPECT_GT(inserted->data.var.unique_id, 0);
 }
 
 TEST_F(SymTableTest, InsertReturnsInitializedFunctionSymbol) {
   Symbol* inserted = nullptr;
 
-  ASSERT_EQ(symtable_insert_func(table, "compute", TYPE_UNKNOWN, false, &inserted), ERR_OK);
+  ASSERT_EQ(symtable_insert_func(table, "compute", TYPE_INT, false, &inserted), ERR_OK);
   ASSERT_NE(inserted, nullptr);
   EXPECT_EQ(inserted->kind, SYM_FUNC);
   ASSERT_NE(inserted->name, nullptr);
   EXPECT_STREQ(inserted->name, "compute");
+  EXPECT_EQ(inserted->data.func.return_type, TYPE_INT);
+  EXPECT_TRUE(inserted->data.func.return_explicit);
+  EXPECT_FALSE(inserted->data.func.is_main);
+  EXPECT_EQ(inserted->data.func.builtin, BI_NONE);
+  EXPECT_STREQ(inserted->data.func.label, "fn$compute");
+}
+
+TEST_F(SymTableTest, MainFunctionGetsMainLabel) {
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_insert_func(table, "entry_point", TYPE_UNIT, true, &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_TRUE(inserted->data.func.is_main);
+  EXPECT_TRUE(inserted->data.func.return_explicit);
+  EXPECT_STREQ(inserted->data.func.label, "$main");
+}
+
+TEST_F(SymTableTest, ImplicitFunctionReturnIsNotExplicit) {
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_insert_func(table, "infer", TYPE_UNKNOWN, false, &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_EQ(inserted->data.func.return_type, TYPE_UNKNOWN);
+  EXPECT_FALSE(inserted->data.func.return_explicit);
 }
 
 TEST_F(SymTableTest, InsertCopiesTheName) {
@@ -73,6 +108,7 @@ TEST_F(SymTableTest, DuplicateSymbolIsRejected) {
 
   ASSERT_EQ(symtable_insert_var(table, "duplicate", TYPE_UNKNOWN, false, &first), ERR_OK);
   EXPECT_EQ(symtable_insert_var(table, "duplicate", TYPE_UNKNOWN, false, &second), ERR_REDEF);
+  EXPECT_EQ(second, nullptr);
 
   Symbol* found = nullptr;
   ASSERT_EQ(symtable_lookup(table, "duplicate", &found), ERR_OK);
@@ -108,6 +144,40 @@ TEST_F(SymTableTest, LookupReturnsUndefinedForUnknownName) {
   Symbol* found = nullptr;
 
   EXPECT_EQ(symtable_lookup(table, "unknown", &found), ERR_UNDEF);
+  EXPECT_EQ(found, nullptr);
+}
+
+TEST_F(SymTableTest, EmptyNamesCanBeInsertedAndLookedUp) {
+  Symbol* inserted = nullptr;
+  Symbol* found = nullptr;
+
+  ASSERT_EQ(symtable_insert_var(table, "", TYPE_STRING, false, &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  ASSERT_EQ(symtable_lookup(table, "", &found), ERR_OK);
+  EXPECT_EQ(found, inserted);
+  EXPECT_STREQ(found->name, "");
+}
+
+TEST_F(SymTableTest, OptionalOutputSymbolCanBeOmitted) {
+  EXPECT_EQ(symtable_insert_var(table, "without_output", TYPE_BOOLEAN, false, nullptr), ERR_OK);
+  EXPECT_EQ(symtable_insert_func(table, "without_output_func", TYPE_UNIT, false, nullptr), ERR_OK);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_lookup(table, "without_output", &found), ERR_OK);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->kind, SYM_VAR);
+}
+
+TEST_F(SymTableTest, RejectsInvalidArguments) {
+  Symbol* symbol = nullptr;
+
+  EXPECT_EQ(symtable_insert_var(nullptr, "name", TYPE_INT, false, &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_insert_var(table, nullptr, TYPE_INT, false, &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_insert_func(nullptr, "name", TYPE_INT, false, &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_insert_func(table, nullptr, TYPE_INT, false, &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_lookup(nullptr, "name", &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_lookup(table, nullptr, &symbol), ERR_INTERNAL);
+  EXPECT_EQ(symtable_lookup(table, "name", nullptr), ERR_INTERNAL);
 }
 
 TEST_F(SymTableTest, LookupFindsManySymbolsAfterCollisionsAndGrowth) {
