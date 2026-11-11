@@ -9,23 +9,11 @@
 #define SYMTABLE_H
 
 #include <stdbool.h>
-#include <stddef.h>
 
 #include "error.h"
+#include "types.h"
 
 /* ==== Data types ==== */
-
-// TODO maybe seperate types into "types.h"?
-/** @brief all data types of IFJ26 */
-typedef enum DataType {
-  TYPE_UNKNOWN = 0,  // function hasnt been fully analyzed yet
-  TYPE_INT,
-  TYPE_DOUBLE,
-  TYPE_STRING,
-  TYPE_UNIT,  // = void
-  TYPE_BOOLEAN,
-  TYPE_ANY  // parameters of built-in functions
-} DataType;
 
 /**
  * @brief whether a symbol is a variable or a function
