@@ -15,10 +15,11 @@
 
 #define INIT_TABLE_SIZE 8  // 2ˆ3
 
+//TODO: DELETED state shouldn't(?) be necessary because of scopes
 typedef enum BucketState { BUCKET_EMPTY = 0, BUCKET_OCCUPIED, BUCKET_DELETED } BucketState;
 
 // bucket = indexes of the hash table array + metadata (the where and in what state)
-// symbol = the actual data the bucket holds (the what)
+// symbol = actual data the bucket holds (the what)
 typedef struct Bucket {
   Symbol* symbol;  // name (=key) accessible by 'bucket->symbol->name'
   // TODO: store hash after it is (re)calculated, compare instead of strcmp
@@ -30,19 +31,19 @@ typedef struct Bucket {
  */
 typedef struct ScopeTable ScopeTable;
 struct ScopeTable {
-  Bucket* buckets;        // 1D array of buckets
-  size_t capacity;        // buckets currently allocated
-  size_t num_occupied;    // only occupied buckets
-  size_t num_tombstones;  // leftover tombstones after deletion
+  Bucket* buckets;       /**< 1D array of buckets */
+  size_t capacity;       /**< buckets currently allocated */
+  size_t num_occupied;   /**< buckets that hold a symbol */
+  size_t num_tombstones; /**< tombstones after deletion */
   ScopeTable* prev;
 };
 
-// scopes implemented via SLL stack of ScopeTable*
+/** scopes implemented via SLL stack of ScopeTable* */
 struct SymTable {
-  ScopeTable* global_table;
-  ScopeTable* current_table;
-  int count;
-  int var_id_counter; /**< incrementing counter for variable unique_id */
+  ScopeTable* global_table;  /**< =first */
+  ScopeTable* current_table; /**< =active */
+  int count;                 /**< number of scopes */
+  int var_id_counter;        /**< incrementing counter for variable unique_id */
 };
 
 /**
@@ -126,7 +127,7 @@ ErrorCode symtable_create(SymTable** out_table) {
   table->current_table = global_table;
   table->count = 1;
   table->var_id_counter = 1;
-  // TODO: insert bultin functions to global scope
+  // TODO: insert builtin functions to global scope
 
   *out_table = table;
   return ERR_OK;
@@ -297,7 +298,6 @@ static ErrorCode scopetable_insert(ScopeTable* table, SymbolKind kind, const cha
   *out_symbol = NULL;
 
   // resize if inserted symbol would cross 2/3 load factor
-  // TODO: check only num_occupied here, check num_tombstones inside symtable_delete()
   if ((table->num_occupied + table->num_tombstones + 1) * 3 > table->capacity * 2) {
     if (!scopetable_resize(table)) return ERR_INTERNAL;
   }
@@ -532,6 +532,10 @@ static const char* convert_builtin_id_enum(BuiltinId builtin) {
   return "<INVALID_BUILTIN_ID>";
 }
 
+/**
+ * @brief prints data of given symbol to stderr
+ * @param[in] s symbol to print
+ */
 static void print_symbol_data(const Symbol* s) {
   const char* name = s->name ? s->name : "(null)";
 
@@ -565,8 +569,7 @@ static void print_symbol_data(const Symbol* s) {
     fprintf(stderr, ")\n");
   }
 
-  fprintf(stderr, "     └─ locals   : %d/%d [%p] [", f->local_count, f->local_capacity,
-          (void*)f->locals);
+  fprintf(stderr, "     └─ locals   : %d/%d [", f->local_count, f->local_capacity);
   for (int l = 0; l < f->local_count; l++) {
     fprintf(stderr, "%s%p", l ? ", " : "", (void*)f->locals[l]);
   }
@@ -574,14 +577,21 @@ static void print_symbol_data(const Symbol* s) {
 }
 
 /**
- * @brief prints contents of a single scope to stderr
+ * @brief prints contents of given scope to stderr
+ *
  * @param[in] table scope to print
+ * @param[in] depth nesting level of the scope (global = 0)
+ * @param[in] is_current true if this is the active scope
+ * @param[in] is_global true if this is the root global scope
  */
-static void single_table_dump(const ScopeTable* table) {
+static void scopetable_dump(const ScopeTable* table, int depth, bool is_current, bool is_global) {
   if (!table) return;
 
-  fprintf(stderr, "==== SymTable dump (capacity: %zu, occupied: %zu, tombstones: %zu) ====\n",
-          table->capacity, table->num_occupied, table->num_tombstones);
+  const char* kind_tag = is_global ? "GLOBAL" : "LOCAL";
+  const char* curr_tag = is_current ? ", CURRENT" : "";
+
+  fprintf(stderr, "==== Scope [%d] (%s%s) (capacity: %zu, occupied: %zu, tombstones: %zu) ====\n",
+          depth, kind_tag, curr_tag, table->capacity, table->num_occupied, table->num_tombstones);
 
   for (size_t i = 0; i < table->capacity; i++) {
     const Bucket* b = &table->buckets[i];
@@ -603,9 +613,27 @@ static void single_table_dump(const ScopeTable* table) {
 
 void symtable_dump(const SymTable* table) {
   if (!table) return;
-  ScopeTable* scope = table->current_table;
+
+  fprintf(stderr,
+          "\n================ SymTable Dump (%d scopes, var_id_counter: %d) ================\n",
+          table->count, table->var_id_counter);
+
+  const ScopeTable* scope = table->current_table;
+  int depth = table->count - 1;
+
   while (scope != NULL) {
-    single_table_dump(scope);
+    bool is_current = (scope == table->current_table);
+    bool is_global = (scope == table->global_table);
+
+    scopetable_dump(scope, depth, is_current, is_global);
+
     scope = scope->prev;
+    depth--;
+    if (scope != NULL) {
+      fprintf(stderr, "\n");
+    }
   }
+
+  fprintf(stderr,
+          "===============================================================================\n");
 }
