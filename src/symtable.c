@@ -249,33 +249,35 @@ static bool scopetable_resize(ScopeTable* table) {
   size_t old_capacity = table->capacity;
   Bucket* old_buckets = table->buckets;
 
+  size_t new_num_occupied = 0;
   size_t new_capacity = old_capacity * 2;
   Bucket* new_buckets = calloc(new_capacity, sizeof(Bucket));
   if (!new_buckets) return false;
 
-  table->buckets = new_buckets;
-  table->capacity = new_capacity;
-  table->num_occupied = 0;
-  table->num_tombstones = 0;
-
   for (size_t i = 0; i < old_capacity; i++) {
     if (old_buckets[i].state == BUCKET_OCCUPIED) {
       size_t start_idx;
-      if (!get_probe_start_idx(table->capacity, old_buckets[i].symbol->name, &start_idx))
+      if (!get_probe_start_idx(new_capacity, old_buckets[i].symbol->name, &start_idx)) {
+        free(new_buckets);
         return false;
+      }
 
-      for (size_t j = 0; j < table->capacity; j++) {
+      for (size_t j = 0; j < new_capacity; j++) {
         // <=> %capacity (must be 2ˆn)
-        size_t current_idx = (start_idx + j) & (table->capacity - 1);
+        size_t current_idx = (start_idx + j) & (new_capacity - 1);
 
-        if (table->buckets[current_idx].state == BUCKET_EMPTY) {
-          table->buckets[current_idx] = old_buckets[i];
-          table->num_occupied++;
+        if (new_buckets[current_idx].state == BUCKET_EMPTY) {
+          new_buckets[current_idx] = old_buckets[i];
+          new_num_occupied++;
           break;
         }
       }
     }
   }
+  table->buckets = new_buckets;
+  table->capacity = new_capacity;
+  table->num_occupied = new_num_occupied;
+  table->num_tombstones = 0;
 
   free(old_buckets);
   return true;
@@ -338,6 +340,7 @@ static ErrorCode scopetable_insert(ScopeTable* table, SymbolKind kind, const cha
 ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
                               Symbol** out_symbol) {
   if (!table || !name || table->current_table == table->global_table) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
 
   Symbol* new_var = NULL;
   ErrorCode err = scopetable_insert(table->current_table, SYM_VAR, name, &new_var);
@@ -371,6 +374,7 @@ static char* generate_func_label(const char* name, bool is_main) {
 ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType return_type,
                                bool is_main, Symbol** out_symbol) {
   if (!table || !name || table->current_table != table->global_table) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
 
   char* label = generate_func_label(name, is_main);
   if (!label) return ERR_INTERNAL;
@@ -419,6 +423,7 @@ static ErrorCode scopetable_lookup(const ScopeTable* table, const char* name, Sy
 
 ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** out_symbol) {
   if (!table || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
   Symbol* found_var = NULL;
 
   for (ScopeTable* scope = table->current_table; scope->prev != NULL; scope = scope->prev) {
@@ -433,6 +438,7 @@ ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** 
 
 ErrorCode symtable_lookup_func(const SymTable* table, const char* name, Symbol** out_symbol) {
   if (!table || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
   Symbol* found_func = NULL;
 
   ErrorCode err = scopetable_lookup(table->global_table, name, &found_func);
@@ -465,9 +471,9 @@ ErrorCode symtable_scope_pop(SymTable* table) {
 
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
 /* 
-for transparency: the base of the functions below was made with llm, because it does not add any functionality to the symbol table
-(only reading and printing Bucket states and Symbol fields to stderr, using trivial traversal and disgusting string syntax)
-it will only ever run during development
+for transparency: the base of the functions below was made with the help of llm, because they do not add any functionality to the symbol table
+(only traversing the symbol table and printing Symbols to stderr)
+they will only ever run in development (tests), and never during the compiler's normal data pipeline
 */
 
 static const char* convert_data_type_enum(DataType type) {
