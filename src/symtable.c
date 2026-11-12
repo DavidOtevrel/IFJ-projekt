@@ -470,11 +470,6 @@ ErrorCode symtable_scope_pop(SymTable* table) {
 }
 
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
-/* 
-for transparency: the base of the functions below was made with the help of llm, because they do not add any functionality to the symbol table
-(only traversing the symbol table and printing Symbols to stderr)
-they will only ever run in development (tests), and never during the compiler's normal data pipeline
-*/
 
 static const char* convert_data_type_enum(DataType type) {
   switch (type) {
@@ -538,6 +533,11 @@ static const char* convert_builtin_id_enum(BuiltinId builtin) {
   return "<INVALID_BUILTIN_ID>";
 }
 
+/* 
+for transparency, print_symbol_data() was made with the help of llm (mainly for the formatting of print statements)
+prompt: "<Symbol struct from symtable.h> make a function that nicely prints all data of the Symbol struct to stderr"
+it (and the other dump functions) will only run in development, and never during the compiler's regular data pipeline (may be removed before submission)
+*/
 /**
  * @brief prints data of given symbol to stderr
  * @param[in] s symbol to print
