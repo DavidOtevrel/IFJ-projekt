@@ -1,0 +1,645 @@
+/**
+ * IFJ26
+ * @file symtable.c
+ *
+ * @brief symbol table implementation - hash table with open addressing, stack scoping
+ * @author David Otevřel(xotevrd00)
+ */
+
+#include "symtable.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define INIT_TABLE_SIZE 8  // 2ˆ3
+
+//TODO: DELETED state shouldn't(?) be necessary because of scopes
+typedef enum BucketState { BUCKET_EMPTY = 0, BUCKET_OCCUPIED, BUCKET_DELETED } BucketState;
+
+// bucket = indexes of the hash table array + metadata (the where and in what state)
+// symbol = actual data the bucket holds (the what)
+typedef struct Bucket {
+  Symbol* symbol;  // name (=key) accessible by 'bucket->symbol->name'
+  // TODO: store hash after it is (re)calculated, compare instead of strcmp
+  BucketState state;
+} Bucket;
+
+/**
+ * @brief hash table with open addressing, which holds symbols of one scope
+ */
+typedef struct ScopeTable ScopeTable;
+struct ScopeTable {
+  Bucket* buckets;       /**< 1D array of buckets */
+  size_t capacity;       /**< buckets currently allocated */
+  size_t num_occupied;   /**< buckets that hold a symbol */
+  size_t num_tombstones; /**< tombstones after deletion */
+  ScopeTable* prev;
+};
+
+/** scopes implemented via SLL stack of ScopeTable* */
+struct SymTable {
+  ScopeTable* global_table;  /**< =first */
+  ScopeTable* current_table; /**< =active */
+  int count;                 /**< number of scopes */
+  int var_id_counter;        /**< incrementing counter for variable unique_id */
+};
+
+/**
+ * @brief frees any allocated resources of a symbol
+ * 
+ * @param[in] symbol symbol to be destroyed
+ */
+static void symbol_destroy(Symbol* symbol) {
+  if (!symbol) return;
+
+  free(symbol->name);
+
+  if (symbol->kind == SYM_FUNC) {
+    FuncData* function = &symbol->data.func;
+    free(function->label);
+
+    for (int i = 0; i < function->list_count; i++) {
+      ParamList* list = &function->lists[i];
+
+      for (int j = 0; j < list->count; j++) {
+        free(list->params[j].name);
+      }
+
+      free(list->params);
+    }
+
+    free(function->lists);
+    free(function->receiver.name);
+    free(function->locals);  // locals should not be deleted (only references)
+  }
+  free(symbol);
+}
+
+/**
+ * @brief initializes a single scope hash table
+ */
+static ScopeTable* scopetable_create(void) {
+  ScopeTable* table = calloc(1, sizeof(ScopeTable));
+  if (table == NULL) return NULL;
+
+  table->capacity = INIT_TABLE_SIZE;
+  table->buckets = calloc(table->capacity, sizeof(Bucket));
+  if (table->buckets == NULL) {
+    free(table);
+    return NULL;
+  }
+
+  return table;
+}
+
+/**
+ * @brief frees allocated resources of a single scope hash table
+ */
+static void scopetable_destroy(ScopeTable* table) {
+  if (!table) return;
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    if (table->buckets[i].state == BUCKET_OCCUPIED) {
+      symbol_destroy(table->buckets[i].symbol);
+    }
+  }
+
+  free(table->buckets);
+  free(table);
+}
+
+ErrorCode symtable_create(SymTable** out_table) {
+  if (!out_table) return ERR_INTERNAL;
+
+  *out_table = NULL;
+  SymTable* table = calloc(1, sizeof(SymTable));
+  if (table == NULL) return ERR_INTERNAL;
+
+  ScopeTable* global_table = scopetable_create();
+  if (global_table == NULL) {
+    free(table);
+    return ERR_INTERNAL;
+  }
+
+  table->global_table = global_table;
+  table->current_table = global_table;
+  table->count = 1;
+  table->var_id_counter = 1;
+  // TODO: insert builtin functions to global scope
+
+  *out_table = table;
+  return ERR_OK;
+}
+
+void symtable_destroy(SymTable* table) {
+  if (!table) return;
+
+  while (table->current_table != NULL) {
+    ScopeTable* deleted_table = table->current_table;
+    table->current_table = table->current_table->prev;
+    scopetable_destroy(deleted_table);
+  }
+
+  table->global_table = NULL;
+  table->current_table = NULL;
+  free(table);
+}
+
+/**
+ * @brief implementation of the FNV-1a hash function
+ * 
+ * @param[in] name string to be hashed
+ * @return calculated hash
+ */
+static uint64_t fnv1a_hash(const char* name) {
+  static const uint64_t FNV_offset_basis = 0xcbf29ce484222325ULL;
+  static const uint64_t FNV_prime = 0x100000001b3ULL;
+
+  uint64_t hash = FNV_offset_basis;
+  const unsigned char* byte = (const unsigned char*)name;  // signed chars would corrupt the hash
+
+  for (; *byte; byte++) {
+    hash = hash ^ *byte;
+    hash = hash * FNV_prime;
+  }
+
+  return hash;
+}
+
+/**
+ * @brief wrapper for the hash function, which converts it's output to the table's index range
+ * 
+ * @param[in] capacity current allocated capacity of the hash table
+ * @param[in] name string to be hashed and used to index the table
+ * @param[out] out_idx table index return
+ * @return true on success, false on invalid args
+ */
+static bool get_probe_start_idx(size_t capacity, const char* name, size_t* out_idx) {
+  if (capacity == 0 || name == NULL) {
+    return false;
+  }
+  uint64_t hash = fnv1a_hash(name);
+
+  // <=> %capacity (must be 2ˆn)
+  *out_idx = (size_t)(hash & (capacity - 1));
+  return true;
+}
+
+/**
+ * @brief performs linear probing lookup for a matching symbol, or the best insertion-ready bucket
+ * 
+ * semantics of the returned bucket based on it's state:
+ * - for insert:
+ *    - OCCUPIED bucket with matching name => redefinition
+ *    - EMPTY/(first)DELETED => insertion location
+ * - for lookup:
+ *    - OCCUPIED bucket with matching name => found
+ *    - EMPTY/(first)DELETED => not found
+ * - NULL only on incorrect args or memory errors
+ *    - (a situation of matching OCCUPIED not found && no EMPTY/DELETED buckets present cannot happen due to resize/rehash)
+ * 
+ * @param[in] table single scope table
+ * @param[in] name name of the symbol
+ * @return pointer to a bucket (OCCUPIED if match found, EMPTY/(first)DELETED otherwise), NULL on errors
+ */
+static Bucket* perform_linear_probing(const ScopeTable* table, const char* name) {
+  if (!table || table->capacity == 0 || !name) {
+    return NULL;
+  }
+
+  Bucket* first_tombstone_bucket = NULL;
+  size_t start_idx;
+  if (!get_probe_start_idx(table->capacity, name, &start_idx)) return NULL;
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    // <=> %capacity (must be 2ˆn)
+    size_t current_idx = (start_idx + i) & (table->capacity - 1);
+    Bucket* current_bucket = &(table->buckets[current_idx]);
+
+    if (current_bucket->state == BUCKET_EMPTY) {
+      return (first_tombstone_bucket) ? first_tombstone_bucket : current_bucket;
+    }
+
+    if (current_bucket->state == BUCKET_DELETED) {
+      if (!first_tombstone_bucket) {
+        first_tombstone_bucket = current_bucket;
+      }
+      continue;
+    }
+
+    if (current_bucket->state == BUCKET_OCCUPIED &&
+        strcmp(current_bucket->symbol->name, name) == 0) {
+      return current_bucket;
+    }
+  }
+
+  // fallback if no empty bucket is found (should never happen due to resize)
+  return first_tombstone_bucket;
+}
+
+/**
+ * @brief resizes the table to 2x it's previous capacity
+ * 
+ * @param[in] table scope to be resized
+ * @return true on success, false on alloc failure (=>ERR_INTERNAL by caller)
+ */
+static bool scopetable_resize(ScopeTable* table) {
+  size_t old_capacity = table->capacity;
+  Bucket* old_buckets = table->buckets;
+
+  size_t new_num_occupied = 0;
+  size_t new_capacity = old_capacity * 2;
+  Bucket* new_buckets = calloc(new_capacity, sizeof(Bucket));
+  if (!new_buckets) return false;
+
+  for (size_t i = 0; i < old_capacity; i++) {
+    if (old_buckets[i].state == BUCKET_OCCUPIED) {
+      size_t start_idx;
+      if (!get_probe_start_idx(new_capacity, old_buckets[i].symbol->name, &start_idx)) {
+        free(new_buckets);
+        return false;
+      }
+
+      for (size_t j = 0; j < new_capacity; j++) {
+        // <=> %capacity (must be 2ˆn)
+        size_t current_idx = (start_idx + j) & (new_capacity - 1);
+
+        if (new_buckets[current_idx].state == BUCKET_EMPTY) {
+          new_buckets[current_idx] = old_buckets[i];
+          new_num_occupied++;
+          break;
+        }
+      }
+    }
+  }
+  table->buckets = new_buckets;
+  table->capacity = new_capacity;
+  table->num_occupied = new_num_occupied;
+  table->num_tombstones = 0;
+
+  free(old_buckets);
+  return true;
+}
+
+/**
+ * @brief inserts a generic symbol into the given scope
+ * 
+ * @param[in,out] table scope to be inserted into
+ * @param[in] kind if symbol is a variable or a function (SYM_VAR/SYM_FUNC)
+ * @param[in] name name of the symbol
+ * @param[out] out_symbol pointer to inserted symbol
+ * @return ERR_OK on success, ERR_REDEF if symbol already exists, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode scopetable_insert(ScopeTable* table, SymbolKind kind, const char* name,
+                                   Symbol** out_symbol) {
+  if (!table || !name || !out_symbol) {
+    return ERR_INTERNAL;
+  }
+  *out_symbol = NULL;
+
+  // resize if inserted symbol would cross 2/3 load factor
+  if ((table->num_occupied + table->num_tombstones + 1) * 3 > table->capacity * 2) {
+    if (!scopetable_resize(table)) return ERR_INTERNAL;
+  }
+
+  Bucket* probing_result_bucket = perform_linear_probing(table, name);
+  if (!probing_result_bucket) return ERR_INTERNAL;
+
+  if (probing_result_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned OCCUPIED bucket with matching name => redefinition
+    return ERR_REDEF;
+  }
+
+  // probing returned EMPTY/(first)DELETED bucket => insert there
+  // allocate generic symbol (set only name+kind)
+  Symbol* new_symbol = calloc(1, sizeof(Symbol));
+  if (!new_symbol) return ERR_INTERNAL;
+  new_symbol->kind = kind;
+  new_symbol->name = malloc(strlen(name) + 1);
+  if (!new_symbol->name) {
+    free(new_symbol);
+    return ERR_INTERNAL;
+  }
+  strcpy(new_symbol->name, name);
+
+  if (probing_result_bucket->state == BUCKET_DELETED) {
+    table->num_tombstones--;
+  }
+  table->num_occupied++;
+
+  probing_result_bucket->symbol = new_symbol;
+  probing_result_bucket->state = BUCKET_OCCUPIED;
+
+  *out_symbol = new_symbol;
+
+  return ERR_OK;
+}
+
+ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
+                              Symbol** out_symbol) {
+  if (!table || !name || table->current_table == table->global_table) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+
+  Symbol* new_var = NULL;
+  ErrorCode err = scopetable_insert(table->current_table, SYM_VAR, name, &new_var);
+  if (err != ERR_OK) return err;
+
+  new_var->data.var.type = type;
+  new_var->data.var.is_mutable = is_mutable;
+  new_var->data.var.unique_id = table->var_id_counter++;
+
+  if (out_symbol) *out_symbol = new_var;
+  return ERR_OK;
+}
+
+/**
+ * @brief helper LABEL generation for function symbols
+ * @param[in] name the function's name
+ * @param[in] is_main true if function @main
+ * @return LABEL string, NULL on allocation error
+ */
+static char* generate_func_label(const char* name, bool is_main) {
+  // TODO: ask codegen if this label format is correct
+  const char* fn_prefix = is_main ? "" : "fn";
+  const char* fn_name = is_main ? "main" : name;
+
+  char* label = malloc(strlen(fn_prefix) + strlen("$") + strlen(fn_name) + 1);
+  if (!label) return NULL;
+  sprintf(label, "%s$%s", fn_prefix, fn_name);
+  return label;
+}
+
+ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType return_type,
+                               bool is_main, Symbol** out_symbol) {
+  if (!table || !name || table->current_table != table->global_table) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+
+  char* label = generate_func_label(name, is_main);
+  if (!label) return ERR_INTERNAL;
+
+  Symbol* new_func = NULL;
+  ErrorCode err = scopetable_insert(table->current_table, SYM_FUNC, name, &new_func);
+  if (err != ERR_OK) {
+    free(label);
+    return err;
+  }
+
+  new_func->data.func.return_type = return_type;
+  new_func->data.func.is_main = is_main;
+  new_func->data.func.return_explicit = (return_type != TYPE_UNKNOWN);
+  new_func->data.func.label = label;
+
+  if (out_symbol) *out_symbol = new_func;
+  return ERR_OK;
+}
+
+/**
+ * @brief performs lookup for a symbol with matching name inside a single scope
+ *
+ * @param[in] scope pointer to searched scope
+ * @param[in] name name of symbol to find
+ * @param[out] out_symbol passes found symbol through pointer
+ * @return ERR_OK on success, ERR_UNDEF if not found
+ */
+static ErrorCode scopetable_lookup(const ScopeTable* table, const char* name, Symbol** out_symbol) {
+  if (!table || table->capacity == 0 || !name || !out_symbol) {
+    return ERR_INTERNAL;
+  }
+  *out_symbol = NULL;
+
+  Bucket* probing_result_bucket = perform_linear_probing(table, name);
+  if (!probing_result_bucket) return ERR_INTERNAL;
+
+  if (probing_result_bucket->state == BUCKET_OCCUPIED) {
+    // probing returned OCCUPIED bucket with matching name => return it
+    *out_symbol = probing_result_bucket->symbol;
+    return ERR_OK;
+  }
+  // probing returned EMPTY/(first)DELETED bucket => symbol undefined
+  return ERR_UNDEF;
+}
+
+ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** out_symbol) {
+  if (!table || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+  Symbol* found_var = NULL;
+
+  for (ScopeTable* scope = table->current_table; scope->prev != NULL; scope = scope->prev) {
+    ErrorCode err = scopetable_lookup(scope, name, &found_var);
+    if (err != ERR_UNDEF) {
+      if (out_symbol) *out_symbol = found_var;
+      return err;
+    }
+  }
+  return ERR_UNDEF;
+}
+
+ErrorCode symtable_lookup_func(const SymTable* table, const char* name, Symbol** out_symbol) {
+  if (!table || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+  Symbol* found_func = NULL;
+
+  ErrorCode err = scopetable_lookup(table->global_table, name, &found_func);
+  if (out_symbol) *out_symbol = found_func;
+  return err;
+}
+
+ErrorCode symtable_scope_push(SymTable* table) {
+  if (!table) return ERR_INTERNAL;
+
+  ScopeTable* new_scope = scopetable_create();
+  if (new_scope == NULL) return ERR_INTERNAL;
+
+  new_scope->prev = table->current_table;
+  table->current_table = new_scope;
+  table->count++;
+  return ERR_OK;
+}
+
+ErrorCode symtable_scope_pop(SymTable* table) {
+  if (!table || !table->current_table || table->current_table == table->global_table)
+    return ERR_INTERNAL;
+
+  ScopeTable* deleted_scope = table->current_table;
+  table->current_table = deleted_scope->prev;
+  table->count--;
+  scopetable_destroy(deleted_scope);
+  return ERR_OK;
+}
+
+/* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
+
+static const char* convert_data_type_enum(DataType type) {
+  switch (type) {
+    case TYPE_UNKNOWN:
+      return "TYPE_UNKNOWN";
+    case TYPE_INT:
+      return "TYPE_INT";
+    case TYPE_DOUBLE:
+      return "TYPE_DOUBLE";
+    case TYPE_STRING:
+      return "TYPE_STRING";
+    case TYPE_UNIT:
+      return "TYPE_UNIT";
+    case TYPE_BOOLEAN:
+      return "TYPE_BOOLEAN";
+    case TYPE_ANY:
+      return "TYPE_ANY";
+  }
+  return "<INVALID_DATA_TYPE>";
+}
+
+static const char* convert_analysis_state_enum(AnalysisState state) {
+  switch (state) {
+    case ANALYSIS_NONE:
+      return "ANALYSIS_NONE";
+    case ANALYSIS_IN_PROGRESS:
+      return "ANALYSIS_IN_PROGRESS";
+    case ANALYSIS_DONE:
+      return "ANALYSIS_DONE";
+  }
+  return "<INVALID_ANALYSIS_STATE>";
+}
+
+static const char* convert_builtin_id_enum(BuiltinId builtin) {
+  switch (builtin) {
+    case BI_NONE:
+      return "BI_NONE";
+    case BI_PRINT:
+      return "BI_PRINT";
+    case BI_READLINE:
+      return "BI_READLINE";
+    case BI_READINT:
+      return "BI_READINT";
+    case BI_READDOUBLE:
+      return "BI_READDOUBLE";
+    case BI_READBOOLEAN:
+      return "BI_READBOOLEAN";
+    case BI_TOSTR:
+      return "BI_TOSTR";
+    case BI_TOINT:
+      return "BI_TOINT";
+    case BI_STRLENGTH:
+      return "BI_STRLENGTH";
+    case BI_SUBSTR:
+      return "BI_SUBSTR";
+    case BI_ORD:
+      return "BI_ORD";
+    case BI_CHR:
+      return "BI_CHR";
+  }
+  return "<INVALID_BUILTIN_ID>";
+}
+
+/* 
+for transparency, print_symbol_data() was made with the help of llm (mainly for the formatting of print statements)
+prompt: "<Symbol struct from symtable.h> make a function that nicely prints all data of the Symbol struct to stderr"
+it (and the other dump functions) will only run in development, and never during the compiler's regular data pipeline (may be removed before submission)
+*/
+/**
+ * @brief prints data of given symbol to stderr
+ * @param[in] s symbol to print
+ */
+static void print_symbol_data(const Symbol* s) {
+  const char* name = s->name ? s->name : "(null)";
+
+  if (s->kind == SYM_VAR) {
+    const VarData* v = &s->data.var;
+    fprintf(stderr, "SYM_VAR  %s : %s (id: %d, is_mutable: %d, is_param: %d)\n", name,
+            convert_data_type_enum(v->type), v->unique_id, v->is_mutable, v->is_param);
+    return;
+  }
+
+  const FuncData* f = &s->data.func;
+  fprintf(stderr,
+          "SYM_FUNC %s -> %s (return_explicit: %d, label: %s)\n"
+          "     ├─ flags    : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
+          "     ├─ receiver : %s : %s\n"
+          "     ├─ params   : %d list(s)\n",
+          name, convert_data_type_enum(f->return_type), f->return_explicit,
+          f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
+          convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
+          f->receiver.name ? f->receiver.name : "(null)", convert_data_type_enum(f->receiver.type),
+          f->list_count);
+
+  for (int l = 0; l < f->list_count; l++) {
+    const ParamList* list = &f->lists[l];
+    fprintf(stderr, "     │    [%d] (%d): (", l, list->count);
+    for (int p = 0; p < list->count; p++) {
+      fprintf(stderr, "%s%s: %s", p ? ", " : "",
+              list->params[p].name ? list->params[p].name : "(null)",
+              convert_data_type_enum(list->params[p].type));
+    }
+    fprintf(stderr, ")\n");
+  }
+
+  fprintf(stderr, "     └─ locals   : %d/%d [", f->local_count, f->local_capacity);
+  for (int l = 0; l < f->local_count; l++) {
+    fprintf(stderr, "%s%p", l ? ", " : "", (void*)f->locals[l]);
+  }
+  fprintf(stderr, "]\n");
+}
+
+/**
+ * @brief prints contents of given scope to stderr
+ *
+ * @param[in] table scope to print
+ * @param[in] depth nesting level of the scope (global = 0)
+ * @param[in] is_current true if this is the active scope
+ * @param[in] is_global true if this is the root global scope
+ */
+static void scopetable_dump(const ScopeTable* table, int depth, bool is_current, bool is_global) {
+  if (!table) return;
+
+  const char* kind_tag = is_global ? "GLOBAL" : "LOCAL";
+  const char* curr_tag = is_current ? ", CURRENT" : "";
+
+  fprintf(stderr, "==== Scope [%d] (%s%s) (capacity: %zu, occupied: %zu, tombstones: %zu) ====\n",
+          depth, kind_tag, curr_tag, table->capacity, table->num_occupied, table->num_tombstones);
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    const Bucket* b = &table->buckets[i];
+    fprintf(stderr, "[%zu] ", i);
+
+    if (b->state == BUCKET_EMPTY) {
+      fprintf(stderr, "<EMPTY>\n");
+      continue;
+    }
+    if (b->state == BUCKET_DELETED) {
+      fprintf(stderr, "<DELETED>\n");
+      continue;
+    }
+
+    const Symbol* s = b->symbol;
+    print_symbol_data(s);
+  }
+}
+
+void symtable_dump(const SymTable* table) {
+  if (!table) return;
+
+  fprintf(stderr,
+          "\n================ SymTable Dump (%d scopes, var_id_counter: %d) ================\n",
+          table->count, table->var_id_counter);
+
+  const ScopeTable* scope = table->current_table;
+  int depth = table->count - 1;
+
+  while (scope != NULL) {
+    bool is_current = (scope == table->current_table);
+    bool is_global = (scope == table->global_table);
+
+    scopetable_dump(scope, depth, is_current, is_global);
+
+    scope = scope->prev;
+    depth--;
+    if (scope != NULL) {
+      fprintf(stderr, "\n");
+    }
+  }
+
+  fprintf(stderr,
+          "===============================================================================\n");
+}
