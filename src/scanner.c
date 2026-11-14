@@ -1109,3 +1109,26 @@ void free_token(Token *token)
     free(token->str);
     token->str = NULL;
 }
+
+/** @brief Resets the scanner state (used only by unit tests). */
+void scanner_reset(void)
+{
+    line_no = 1;
+    pushback_count = 0;
+    free(indent_stack);
+    indent_stack = NULL;
+    indent_cap = 0;
+    indent_top = 0;
+    pending_dedent = 0;
+    at_line_start = 1;
+    line_pending = 0;
+    line_indent = 0;
+    line_has_tab = 0;
+    line_has_token = 0;
+    paren_depth = 0;
+    cont_pending = 0;
+    cont_indent = 0;
+    cont_has_tab = 0;
+    newline_since_token = 0;
+    last_token = TOKEN_EOF;
+}
