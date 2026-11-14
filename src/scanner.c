@@ -73,6 +73,18 @@ static int next_char(FILE *in)
     else
     {
         c = getc(in);
+        if (c == '\r')
+        {
+            int n = getc(in);
+            if (n == '\n')
+            {
+                c = '\n';   // CRLF -> LF
+            }
+            else if (n != EOF)
+            {
+                ungetc(n, in);  // the pushback stack is empty here, so this character is read right after c
+            }
+        }
     }
 
     if (c == '\n')
@@ -1109,6 +1121,8 @@ void free_token(Token *token)
     free(token->str);
     token->str = NULL;
 }
+
+
 
 /** @brief Resets the scanner state (used only by unit tests). */
 void scanner_reset(void)
