@@ -17,10 +17,12 @@
  *   krok 6: komentare (radkove a vnorene bloky) - DONE
  *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT) - DONE
  *   --- rozsireni (FUNEXP, BOOLTHEN, CONTROL, VALMEM, INTERPOLATEDS, EXTKW, PARAMLISTS) ---
- *   krok 8: operatory z rozsireni: '!' (zmena z kroku 2, uz neni chyba), '&&', '||', '<-'
- *   krok 9: nova klicova slova: Boolean, true, false, for, extension
- *   krok 10: interpolovane retezce s"..." a s"""...""" (INTERP_* tokeny)
- *   krok 11: testy pro kroky 8 az 10 a pro zapis 'for' pres vice radku
+ *   krok 8: operatory z rozsireni: '!' (zmena z kroku 2, uz neni chyba), '&&', '||', '<-' - DONE
+ *   krok 9: nova klicova slova: Boolean, true, false, for, extension - DONE
+ *   krok 10: interpolovane retezce s"..." a s"""...""" (INTERP_* tokeny) - DONE
+ *   --- ostatni ---
+ *   CRLF na konci radku se cte jako LF; samotne CR je neznamy znak
+ *   peek_token()/get_token() s ruznym EOL pravidlem konci chybou 99 (chyba volajiciho)
  */
 
 #include "scanner.h"
@@ -34,7 +36,7 @@
 
 static int line_no = 1; // current line number
 
-#define PUSHBACK_MAX 2
+#define PUSHBACK_MAX 3 // the closing '"""' of an interpolated string is pushed back as a whole
 static int pushback[PUSHBACK_MAX];  // pushed-back characters (stack)
 static int pushback_count = 0;
 
@@ -58,9 +60,12 @@ static TokenType last_token = TOKEN_EOF;    // last returned token (EOL / INDENT
 
 /**
  * @brief Reads a character (pushed-back ones first) and counts lines.
- * 
+ *
+ * A CRLF pair from the file is returned as a single LF (files with Windows line ends),
+ * a lone CR is returned as it is and is later rejected as an unknown character.
+ *
  * @param[in] in source file
- * 
+ *
  * @return the character, or EOF
  */
 static int next_char(FILE *in)
@@ -73,6 +78,18 @@ static int next_char(FILE *in)
     else
     {
         c = getc(in);
+        if (c == '\r')
+        {
+            int n = getc(in);
+            if (n == '\n')
+            {
+                c = '\n';   // CRLF -> LF
+            }
+            else if (n != EOF)
+            {
+                ungetc(n, in);  // the pushback stack is empty here, so this character is read right after c
+            }
+        }
     }
 
     if (c == '\n')
@@ -129,11 +146,17 @@ static void syntax_error(const char *msg)
     exit(ERR_SYNTAX);
 }
 
+/** @brief Prints an internal error (not caused by the input program) to stderr and exits with ERR_INTERNAL (99). */
+static void internal_error_msg(const char *msg)
+{
+    fprintf(stderr, "Internal compiler error: %s\n", msg);
+    exit(ERR_INTERNAL);
+}
+
 /** @brief Prints an out-of-memory error to stderr and exits with ERR_INTERNAL (99). */
 static void internal_error(void)
 {
-    fprintf(stderr, "Internal compiler error: Out of memory\n");
-    exit(ERR_INTERNAL);
+    internal_error_msg("Out of memory");
 }
 
 /** @brief Creates a token of the given type on the current line, other fields get default values */
@@ -230,6 +253,11 @@ static const struct
     {"Double", TOKEN_KW_DOUBLE},
     {"String", TOKEN_KW_STRING},
     {"Unit", TOKEN_KW_UNIT},
+    {"Boolean", TOKEN_KW_BOOLEAN},
+    {"true", TOKEN_KW_TRUE},
+    {"false", TOKEN_KW_FALSE},
+    {"for", TOKEN_KW_FOR},
+    {"extension", TOKEN_KW_EXTENSION},
 };
 
 /**
@@ -588,6 +616,240 @@ static Token read_multi_line_string(FILE *in, int start_line)
     return make_string_token(&b, start_line);
 }
 
+/* INTERPOLATED STRING: s"..." and s"""...""" */
+
+#define INTERP_MAX_DEPTH 16 // how many interpolated strings may be nested in '${ ... }
+
+/** @brief State of one interpolated string that is being read. */
+typedef struct scanner
+{
+    int multiline;  /**< 1 for s"""...""" (nothing is escaped), 0 for s"..." */
+    int in_expr;    /**< 1 inside '${ ... }' (normal tokens are read), 0 in the text part */
+}InterpContext;
+
+static InterpContext interp_stack[INTERP_MAX_DEPTH];    // interpolated strings that are not closed yet
+static int interp_depth = 0;                            // number of them
+
+/** @brief Starts a new interpolated string, its text part is read first */
+static void interp_push(int multiline)
+{
+    if (interp_depth >= INTERP_MAX_DEPTH)
+    {
+        lex_error("interpolated strings are nested too deeply");
+    }
+    interp_stack[interp_depth].multiline = multiline;
+    interp_stack[interp_depth].in_expr = 0;
+    interp_depth++;
+}
+
+/**
+ * @brief Reads the start of an interpolated string ('s' is already read, the quote only peeked at)
+ *
+ * @param[in] in source file
+ *
+ * @return TOKEN_INTERP_BEGIN
+ */
+static Token read_interp_begin(FILE *in)
+{
+    next_char(in);              // the opening quote
+    int multiline = 0;
+
+    int c1 = next_char(in);
+    if (c1 == '"')
+    {
+        int c2 = next_char(in);
+        if (c2 == '"')          // s"""
+        {
+            multiline = 1;
+        }
+        else                    // s"" is an empty string, its closing quote is read again by the next call
+        {
+            unget_char(c2, in);
+            unget_char(c1, in);
+        }
+    }
+    else
+    {
+        unget_char(c1, in);
+    }
+
+    interp_push(multiline);
+    return make_token(TOKEN_INTERP_BEGIN);
+}
+
+/**
+ * @brief Reads the name after '$' ('$' and the first character of the name are already read)
+ *
+ * @param[in] in source file
+ * @param[in] first first character of the name
+ *
+ * @return TOKEN_INTERP_VAR (name in str, freed by free_token)
+ */
+static Token read_interp_var(FILE *in, int first)
+{
+    Buffer b;
+    buf_init(&b);
+    buf_push(&b, (char)first);
+
+    int c = next_char(in);
+    while (c != EOF && is_id_char(c))
+    {
+        buf_push(&b, (char)c);
+        c = next_char(in);
+    }
+    unget_char(c, in);
+
+    // standalone '_' is not an identifier
+    if (b.len == 1 && b.data[0] == '_')
+    {
+        free(b.data);
+        lex_error("standalone '_' is not a valid identifier");
+    }
+
+    Token t = make_token(TOKEN_INTERP_VAR);
+    t.str = b.data;     // memory ownership is transferred to the token
+    return t;
+}
+
+/** @brief Wraps the buffer into a text token of an interpolated string (the token takes over the buffer memory) */
+static Token make_interp_text_token(Buffer *b)
+{
+    Token t = make_token(TOKEN_INTERP_TEXT);
+    t.str = b->data;
+    return t;
+}
+
+/**
+ * @brief Reads the next piece of an interpolated string while its text part is being read
+ *
+ * The result is TOKEN_INTERP_TEXT (never empty), TOKEN_INTERP_VAR for '$name',
+ * TOKEN_INTERP_EXPR_BEGIN for '${' or TOKEN_INTERP_END for the closing quote(s).
+ * When a '$name', '${' or the closing quote(s) follow some text, the text is returned first
+ * and they are read again by the next call.
+ *
+ * In s"..." the escape sequences are processed and a newline is an error,
+ * in s"""...""" everything is taken literally. '$$' is one dollar sign in both.
+ *
+ * @param[in] in source file
+ *
+ * @return the matching token
+ */
+static Token read_interp_part(FILE *in)
+{
+    InterpContext *ctx = &interp_stack[interp_depth - 1];
+    Buffer b;
+    buf_init(&b);
+
+    while (1)
+    {
+        int c = next_char(in);
+
+        if (c == EOF)
+        {
+            free(b.data);
+            lex_error("unterminated interpolated string literal");
+        }
+
+        if (c == '\n' && !ctx->multiline)   // newlines are allowed only in s"""..."""
+        {
+            unget_char(c, in);
+            free(b.data);
+            lex_error("newline inside a single-line interpolated string literal");
+        }
+
+        if (c == '"')
+        {
+            int quotes = 1;                 // length of the closing delimiter
+            if (ctx->multiline)
+            {
+                int c2 = next_char(in);
+                if (c2 != '"')              // only one quote inside the text
+                {
+                    buf_push(&b, '"');
+                    unget_char(c2, in);
+                    continue;
+                }
+
+                int c3 = next_char(in);
+                if (c3 != '"')              // only two quotes inside the text
+                {
+                    buf_push(&b, '"');
+                    buf_push(&b, '"');
+                    unget_char(c3, in);
+                    continue;
+                }
+                quotes = 3;
+            }
+
+            if (b.len > 0)                  // return the text first, the closing quote(s) are read again
+            {
+                for (int i = 0; i < quotes; i++)
+                {
+                    unget_char('"', in);
+                }
+                return make_interp_text_token(&b);
+            }
+
+            free(b.data);
+            interp_depth--;                 // the string is closed
+            return make_token(TOKEN_INTERP_END);
+        }
+
+        if (c == '\\' && !ctx->multiline)   // escape sequences work only in s"..."
+        {
+            int e = next_char(in);
+            switch (e)
+            {
+            case '\\': buf_push(&b, '\\'); break;
+            case '"':  buf_push(&b, '"');  break;
+            case 'n':  buf_push(&b, '\n'); break;
+            case 'r':  buf_push(&b, '\r'); break;
+            case 't':  buf_push(&b, '\t'); break;
+            default:
+                if (e == '\n') unget_char(e, in);
+                free(b.data);
+                lex_error("invalid escape sequence in an interpolated string literal");
+            }
+            continue;
+        }
+
+        if (c == '$')
+        {
+            int n = next_char(in);
+
+            if (n == '$')                   // '$$' is one dollar sign
+            {
+                buf_push(&b, '$');
+                continue;
+            }
+
+            if (n != '{' && !is_id_start(n))
+            {
+                free(b.data);
+                lex_error("'$' in an interpolated string must be followed by a name, '{' or '$'");
+            }
+
+            if (b.len > 0)                  // return the text first, '$' and what follows it are read again
+            {
+                unget_char(n, in);
+                unget_char('$', in);
+                return make_interp_text_token(&b);
+            }
+
+            free(b.data);
+            if (n == '{')                   // '${' starts an expression, a newline inside it is only whitespace
+            {
+                ctx->in_expr = 1;
+                paren_depth++;
+                return make_token(TOKEN_INTERP_EXPR_BEGIN);
+            }
+            return read_interp_var(in, n);
+        }
+
+        buf_push(&b, (char)c);              // regular character
+    }
+}
+
 /* COMMENTS */
 /** @brief Skips a line comment up to the newline (left for the caller) or EOF */
 static void skip_line_comment(FILE *in)
@@ -844,6 +1106,12 @@ static Token scan_token(FILE*input, EOLRule rule)
         return make_token(TOKEN_DEDENT);
     }
 
+     // the text part of an interpolated string is not split into normal tokens
+    if (interp_depth > 0 && !interp_stack[interp_depth - 1].in_expr)
+    {
+        return read_interp_part(input);
+    }
+
     // skip whitespace, comments and empty lines; line ends follow the EOL rule
     while (1)
     {
@@ -871,7 +1139,6 @@ static Token scan_token(FILE*input, EOLRule rule)
                 continue;
             }
     
-
             int had_token = line_has_token;
             line_has_token = 0;
             line_pending = 0;
@@ -899,6 +1166,11 @@ static Token scan_token(FILE*input, EOLRule rule)
 
         if (c == EOF)
         {
+            if (interp_depth > 0) // the file ended inside an interpolated string, e.g. in '${ ... }'
+            {
+                lex_error("unterminated interpolated string literal");
+            }
+
             if (indent_top > 0) // close all blocks that are still open
             {
                 pending_dedent = indent_top - 1;
@@ -963,6 +1235,12 @@ static Token scan_token(FILE*input, EOLRule rule)
             }
         }
         break;
+    }
+
+     // 's' directly followed by a quote starts an interpolated string: s"..." or s"""..."""
+    if (c == 's' && peek_char(input) == '"')
+    {
+        return read_interp_begin(input);
     }
 
     if (is_id_start(c))
@@ -1038,22 +1316,64 @@ static Token scan_token(FILE*input, EOLRule rule)
 
         // operators that can be followed by '='
         case '=': return read_op_with_optional_eq(input, TOKEN_ASSIGN, TOKEN_EQ);
-        case '<': return read_op_with_optional_eq(input, TOKEN_LT, TOKEN_LE);
-        case '>': return read_op_with_optional_eq(input, TOKEN_GT, TOKEN_GE);
-
-        // standalone '!' is not valid in the basic specification; only '!=' is valid
-        case '!':
+       
+        // '<=', '<-' (CONTROL) or just '<'
+        case '<':
         {
             int next = next_char(input);
-            if(next == '=')
+            if (next == '=')
             {
-                return make_token(TOKEN_NEQ);
+                return make_token(TOKEN_LE);
             }
-            lex_error("standalone '!' is not valid in the basic specification");
+            if (next == '-')
+            {
+                return make_token(TOKEN_LARROW);
+            }
+            unget_char(next, input);
+            return make_token(TOKEN_LT);
+        }
+        case '>': return read_op_with_optional_eq(input, TOKEN_GT, TOKEN_GE);
+
+        // '!=' or '!' (BOOLTHEN)
+        case '!': return read_op_with_optional_eq(input, TOKEN_NOT, TOKEN_NEQ);
+
+        // '&&' (BOOLTHEN), a single '&' is not valid token
+        case '&':
+        {
+            if (next_char(input) == '&')
+            {
+                return make_token(TOKEN_AND);
+            }
+            lex_error("a single '&' is not valid, expected '&&'");
             break;
         }
 
-        // anything else is not yet supported -> lexical error
+        // '||' (BOOLTHEN), a single '|' is not a valid token
+        case '|':
+        {
+            if (next_char(input) == '|')
+            {
+                return make_token(TOKEN_OR);
+            }
+            lex_error("a single '|' is not valid, expected '||'");
+            break;
+        }
+
+        // '}' closes '${ ... }' in an interpolated string, its text part continues after it
+        case '}':
+            if (interp_depth > 0 && interp_stack[interp_depth - 1].in_expr)
+            {
+                interp_stack[interp_depth - 1].in_expr = 0;
+                if (paren_depth > 0)
+                {
+                    paren_depth--;
+                }
+                return make_token(TOKEN_INTERP_EXPR_END);
+            }
+            lex_error("'}' without a matching '${'");
+            break;
+
+        // anything else is not a token of the implemented language -> lexical error
         default:{
             char msg[64];
             snprintf(msg, sizeof msg, "unknown character (ASCII code %d)", c);
@@ -1066,17 +1386,21 @@ static Token scan_token(FILE*input, EOLRule rule)
 
 /* PUBLIC INTERFACE */
 
+static Token peeked_token;                  // token read ahead by peek_token(), get_token() returns it next
+static EOLRule peeked_rule = EOL_OPTIONAL;  // EOL rule the peeked token was read with
+static int has_peeked = 0;                  // 1 if peeked_token holds a token that get_token() has not returned yet
+
 /**
- * @brief Returns the next token from the source file
- * 
- * Exits with ERR_LEXICAL (1) on a lexical error, ERR_SYNTAX (2) on a syntax error.
- * 
+ * @brief Reads the next token from the source file and updates the scanner state
+ *
+ * get_token() and peek_token() read tokens only through this function.
+ *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
- * 
- * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
+ *
+ * @return next token
  */
-Token get_token(FILE *input, EOLRule rule)
+static Token read_token(FILE *input, EOLRule rule)
 {
     Token t = scan_token(input, rule);
 
@@ -1094,7 +1418,91 @@ Token get_token(FILE *input, EOLRule rule)
         newline_since_token = 0;
     }
     return t;
+}
 
+/**
+ * @brief Checks that a call that returns an already peeked token uses the same rule as the peek
+ *
+ * A different rule is a bug of the caller (not of the input program), so it ends with ERR_INTERNAL (99)
+ * instead of an assertion that would abort the compiler and disappear with NDEBUG.
+ *
+ * @param[in] rule rule of the current get_token() / peek_token() call
+ */
+static void check_peek_rule(EOLRule rule)
+{
+    if (rule != peeked_rule)
+    {
+        internal_error_msg("get_token()/peek_token() called with a different EOL rule than the pending peek_token()");
+    }
+}
+
+/** @brief Returns a copy of the string in newly allocated memory */
+static char *copy_string(const char *s)
+{
+    size_t len = strlen(s);
+    char *copy = malloc(len + 1);
+    if (copy == NULL)
+    {
+        internal_error();
+    }
+    memcpy(copy, s, len + 1);
+    return copy;
+}
+
+/**
+ * @brief Returns the next token from the source file
+ * 
+ * Exits with ERR_LEXICAL (1) on a lexical error, ERR_SYNTAX (2) on a syntax error.
+ * 
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ * 
+ * @return next token (TOKEN_EOF at the end of the file), free it with free_token();
+ *          a token alredy read by peek_token() is returened first
+ */
+Token get_token(FILE *input, EOLRule rule)
+{
+    if (has_peeked) // the token was already read by peek_token()
+    {
+        check_peek_rule(rule);  // the line end was handled when the token was read, so the rule must be the same
+        has_peeked = 0;
+        return peeked_token;         // the caller takes over its string
+    }
+    return read_token(input, rule);
+}
+
+/**
+ * @brief Returns the next token without consuming it
+ *
+ * The following get_token() returns the same token (so does another peek_token()).
+ * Both calls must use the same rule, because the line end is handled when the token is read.
+ * The token is read from the file by this call, so a lexical or syntax error is reported here.
+ *
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ *
+ * @return copy of the next token, free it with free_token()
+ */
+Token peek_token(FILE *input, EOLRule rule)
+{
+    if (has_peeked)
+    {
+        check_peek_rule(rule);
+    }
+    else
+    {
+        peeked_token = read_token(input, rule);
+        peeked_rule = rule;
+        has_peeked = 1;
+    }
+
+    // the caller frees the copy, the original stays for get_token()
+    Token copy = peeked_token;
+    if (copy.str != NULL)
+    {
+        copy.str = copy_string(peeked_token.str);
+    }
+    return copy;
 }
 
 /**
@@ -1108,4 +1516,33 @@ void free_token(Token *token)
 {
     free(token->str);
     token->str = NULL;
+}
+
+/** @brief Resets the scanner state (used only by unit tests). */
+void scanner_reset(void)
+{
+    line_no = 1;
+    pushback_count = 0;
+    free(indent_stack);
+    indent_stack = NULL;
+    indent_cap = 0;
+    indent_top = 0;
+    pending_dedent = 0;
+    at_line_start = 1;
+    line_pending = 0;
+    line_indent = 0;
+    line_has_tab = 0;
+    line_has_token = 0;
+    paren_depth = 0;
+    cont_pending = 0;
+    cont_indent = 0;
+    cont_has_tab = 0;
+    newline_since_token = 0;
+    last_token = TOKEN_EOF;
+    interp_depth = 0;
+    if (has_peeked)
+    {
+        free(peeked_token.str);
+    }
+    has_peeked = 0;
 }
