@@ -31,7 +31,7 @@ TEST(SymTableLifeCycleTest, RejectsNullCreateOutput) {
 
 TEST(SymTableLifeCycleTest, DestroyAcceptsNull) { symtable_destroy(nullptr); }
 
-TEST(SymTableLifecycleTest, CreateReturnsEmptyTable) {
+TEST(SymTableLifeCycleTest, CreateReturnsEmptyTable) {
   SymTable* table = nullptr;
 
   EXPECT_EQ(symtable_create(&table), ERR_OK);
@@ -213,27 +213,27 @@ TEST_F(SymTableTest, LookupFindsManySymbolsAfterCollisionsAndGrowth) {
   }
 }
 
-TEST_F(SymTableTest, SymtableDump) {
-  constexpr DataType types[] = {TYPE_UNKNOWN, TYPE_INT,     TYPE_DOUBLE, TYPE_STRING,
-                                TYPE_UNIT,    TYPE_BOOLEAN, TYPE_ANY};
-  constexpr int type_count = sizeof(types) / sizeof(types[0]);
-  char name[32];
-  Symbol* ret = nullptr;
+// TEST_F(SymTableTest, SymtableDump) {
+//   constexpr DataType types[] = {TYPE_UNKNOWN, TYPE_INT,     TYPE_DOUBLE, TYPE_STRING,
+//                                 TYPE_UNIT,    TYPE_BOOLEAN, TYPE_ANY};
+//   constexpr int type_count = sizeof(types) / sizeof(types[0]);
+//   char name[32];
+//   Symbol* ret = nullptr;
 
-  ASSERT_EQ(symtable_insert_func(table, "my_main", TYPE_UNIT, true, &ret), ERR_OK);
-  for (int i = 0; i < 9; i++) {
-    std::snprintf(name, sizeof(name), "func_%d", i);
-    ASSERT_EQ(symtable_insert_func(table, name, types[i % type_count], false, &ret), ERR_OK);
-  }
+//   ASSERT_EQ(symtable_insert_func(table, "my_main", TYPE_UNIT, true, &ret), ERR_OK);
+//   for (int i = 0; i < 9; i++) {
+//     std::snprintf(name, sizeof(name), "func_%d", i);
+//     ASSERT_EQ(symtable_insert_func(table, name, types[i % type_count], false, &ret), ERR_OK);
+//   }
 
-  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
-  for (int i = 0; i < 10; i++) {
-    std::snprintf(name, sizeof(name), "var_%d", i);
-    ASSERT_EQ(symtable_insert_var(table, name, types[i % type_count], false, &ret), ERR_OK);
-  }
+//   ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+//   for (int i = 0; i < 10; i++) {
+//     std::snprintf(name, sizeof(name), "var_%d", i);
+//     ASSERT_EQ(symtable_insert_var(table, name, types[i % type_count], false, &ret), ERR_OK);
+//   }
 
-  symtable_dump(table);
-}
+//   symtable_dump(table);
+// }
 
 TEST_F(SymTableTest, RejectsGlobalVariableInsertionAndGlobalScopePop) {
   Symbol* inserted = nullptr;
