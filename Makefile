@@ -18,7 +18,7 @@ CXXFLAGS := -std=c++17 -Wall -Wextra
 
 LIB_OBJS  := $(filter-out $(OBJ_DIR)/main.o,$(OBJS))
 
-TEST_SRCS := $(wildcard tests/*.cpp)
+TEST_SRCS := $(wildcard tests/*.cpp tests/*/*.cpp)
 TEST_BIN  := build/tests
 GTEST_LIBS := -lgtest -lgtest_main -pthread
 
