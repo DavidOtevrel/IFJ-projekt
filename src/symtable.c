@@ -618,9 +618,9 @@ static void print_symbol_data(const Symbol* s) {
   const FuncData* f = &s->data.func;
   fprintf(stderr,
           "SYM_FUNC %s -> %s (return_explicit: %d, label: %s)\n"
-          "     ├─ flags    : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
-          "     ├─ receiver : %s : %s\n"
-          "     ├─ params   : %zu list(s)\n",
+          "     ├─ flags        : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
+          "     ├─ receiver     : %s : %s\n"
+          "     ├─ paramlist(s) : %zu\n",
           name, convert_data_type_enum(f->return_type), f->return_explicit,
           f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
           convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
@@ -629,7 +629,7 @@ static void print_symbol_data(const Symbol* s) {
 
   for (size_t l = 0; l < f->list_count; l++) {
     const ParamList* list = &f->lists[l];
-    fprintf(stderr, "     │    [%zu] (%zu): (", l, list->param_count);
+    fprintf(stderr, "     │    [%zu] (%zu param(s)): (", l, list->param_count);
     for (size_t p = 0; p < list->param_count; p++) {
       fprintf(stderr, "%s%s: %s", p ? ", " : "",
               list->params[p].name ? list->params[p].name : "(null)",
