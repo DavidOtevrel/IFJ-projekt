@@ -477,7 +477,19 @@ ErrorCode symtable_scope_pop(SymTable* table) {
 }
 
 ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
-  // TODO
+  if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
+  FuncData* fdata = &func_symbol->data.func;
+
+  if (fdata->list_count + 1 == fdata->list_capacity) {
+    size_t new_cap = fdata->list_capacity == 0 ? 4 : fdata->list_capacity * 2;
+    ParamList* tmp = realloc(fdata->lists, new_cap * sizeof(ParamList));
+    if (!tmp) return ERR_INTERNAL;
+    fdata->lists = tmp;
+    fdata->list_capacity = new_cap;
+  }
+
+  fdata->lists[fdata->list_count++] = (ParamList){NULL, 0, 0};
+  return ERR_OK;
 }
 
 ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
