@@ -60,19 +60,23 @@ static void symbol_destroy(Symbol* symbol) {
     FuncData* function = &symbol->data.func;
     free(function->label);
 
-    for (int i = 0; i < function->list_count; i++) {
+    for (size_t i = 0; i < function->list_count; i++) {
       ParamList* list = &function->lists[i];
 
-      for (int j = 0; j < list->count; j++) {
+      for (size_t j = 0; j < list->param_count; j++) {
         free(list->params[j].name);
       }
 
       free(list->params);
     }
-
     free(function->lists);
+
+    for (size_t i = 0; i < function->local_count; i++) {
+      symbol_destroy(function->locals[i]);
+    }
+    free(function->locals);
+
     free(function->receiver.name);
-    free(function->locals);  // locals should not be deleted (only references)
   }
   free(symbol);
 }
@@ -100,9 +104,12 @@ static ScopeTable* scopetable_create(void) {
 static void scopetable_destroy(ScopeTable* table) {
   if (!table) return;
 
-  for (size_t i = 0; i < table->capacity; i++) {
-    if (table->buckets[i].state == BUCKET_OCCUPIED) {
-      symbol_destroy(table->buckets[i].symbol);
+  if (table->prev == NULL) {
+    // Symbols are free'd only when destroying global scope (global_table->prev == NULL)
+    for (size_t i = 0; i < table->capacity; i++) {
+      if (table->buckets[i].state == BUCKET_OCCUPIED) {
+        symbol_destroy(table->buckets[i].symbol);
+      }
     }
   }
 
@@ -469,6 +476,18 @@ ErrorCode symtable_scope_pop(SymTable* table) {
   return ERR_OK;
 }
 
+ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
+  // TODO
+}
+
+ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
+  //TODO
+  // alloc/realloc *params
+  // check for param redefiniton?
+  // add param to *params
+  // param_count++
+}
+
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
 
 static const char* convert_data_type_enum(DataType type) {
@@ -557,17 +576,17 @@ static void print_symbol_data(const Symbol* s) {
           "SYM_FUNC %s -> %s (return_explicit: %d, label: %s)\n"
           "     ├─ flags    : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
           "     ├─ receiver : %s : %s\n"
-          "     ├─ params   : %d list(s)\n",
+          "     ├─ params   : %zu list(s)\n",
           name, convert_data_type_enum(f->return_type), f->return_explicit,
           f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
           convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
           f->receiver.name ? f->receiver.name : "(null)", convert_data_type_enum(f->receiver.type),
           f->list_count);
 
-  for (int l = 0; l < f->list_count; l++) {
+  for (size_t l = 0; l < f->list_count; l++) {
     const ParamList* list = &f->lists[l];
-    fprintf(stderr, "     │    [%d] (%d): (", l, list->count);
-    for (int p = 0; p < list->count; p++) {
+    fprintf(stderr, "     │    [%zu] (%zu): (", l, list->param_count);
+    for (size_t p = 0; p < list->param_count; p++) {
       fprintf(stderr, "%s%s: %s", p ? ", " : "",
               list->params[p].name ? list->params[p].name : "(null)",
               convert_data_type_enum(list->params[p].type));
@@ -575,8 +594,8 @@ static void print_symbol_data(const Symbol* s) {
     fprintf(stderr, ")\n");
   }
 
-  fprintf(stderr, "     └─ locals   : %d/%d [", f->local_count, f->local_capacity);
-  for (int l = 0; l < f->local_count; l++) {
+  fprintf(stderr, "     └─ locals   : %zu/%zu [", f->local_count, f->local_capacity);
+  for (size_t l = 0; l < f->local_count; l++) {
     fprintf(stderr, "%s%p", l ? ", " : "", (void*)f->locals[l]);
   }
   fprintf(stderr, "]\n");
