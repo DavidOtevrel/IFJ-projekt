@@ -480,7 +480,8 @@ ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
   if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
   FuncData* fdata = &func_symbol->data.func;
 
-  if (fdata->list_count + 1 == fdata->list_capacity) {
+  // grow ParamList* lists if needed
+  if (fdata->list_count >= fdata->list_capacity) {
     size_t new_cap = fdata->list_capacity == 0 ? 4 : fdata->list_capacity * 2;
     ParamList* tmp = realloc(fdata->lists, new_cap * sizeof(ParamList));
     if (!tmp) return ERR_INTERNAL;
@@ -488,16 +489,47 @@ ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
     fdata->list_capacity = new_cap;
   }
 
-  fdata->lists[fdata->list_count++] = (ParamList){NULL, 0, 0};
+  // insert new empty ParamList
+  fdata->lists[fdata->list_count++] =
+      (ParamList){.params = NULL, .param_capacity = 0, .param_count = 0};
   return ERR_OK;
 }
 
 ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
-  //TODO
-  // alloc/realloc *params
-  // check for param redefiniton?
-  // add param to *params
-  // param_count++
+  if (!func_symbol || func_symbol->kind != SYM_FUNC || func_symbol->data.func.list_count == 0 ||
+      !name)
+    return ERR_INTERNAL;
+  FuncData* fdata = &func_symbol->data.func;
+
+  // check if name doesnt already exist in any ParamList
+  for (size_t i = 0; i < fdata->list_count; i++) {
+    ParamList* list = &fdata->lists[i];
+    for (size_t j = 0; j < list->param_count; j++) {
+      if (strcmp(list->params[j].name, name) == 0) {
+        return ERR_REDEF;
+      }
+    }
+  }
+  // TODO: check if name collides with existing extension reciever (EXTKW)
+
+  ParamList* last_list = &fdata->lists[fdata->list_count - 1];
+  // grow Param* params if needed
+  if (last_list->param_count >= last_list->param_capacity) {
+    size_t new_cap = last_list->param_capacity == 0 ? 4 : last_list->param_capacity * 2;
+    Param* tmp = realloc(last_list->params, new_cap * sizeof(Param));
+    if (!tmp) return ERR_INTERNAL;
+    last_list->params = tmp;
+    last_list->param_capacity = new_cap;
+  }
+
+  // alloc+copy the name
+  char* name_copy = malloc(strlen(name) + 1);
+  if (!name_copy) return ERR_INTERNAL;
+  strcpy(name_copy, name);
+
+  // insert new Param with copied values
+  last_list->params[last_list->param_count++] = (Param){.name = name_copy, .type = type};
+  return ERR_OK;
 }
 
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
