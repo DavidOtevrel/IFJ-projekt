@@ -120,6 +120,64 @@ static void scopetable_destroy(ScopeTable* table) {
   free(table);
 }
 
+/**
+ * @brief helper which inserts bultin functions to the symtable
+ * @param[in,out] table symtable which must be at the global scope
+ * @return ERR_OK on success
+ */
+static ErrorCode insert_builtins(SymTable* table) {
+  if (!table || !table->global_table || table->current_table != table->global_table ||
+      table->current_function)
+    return ERR_INTERNAL;
+
+  static const struct {
+    const char* name;
+    BuiltinId id;
+    DataType ret;
+    Param params[4];
+  } builtins[] = {
+      {"print", BI_PRINT, TYPE_UNIT, {{"value", TYPE_ANY}}},
+      {"readLine", BI_READLINE, TYPE_STRING, {{NULL, TYPE_UNKNOWN}}},
+      {"readInt", BI_READINT, TYPE_INT, {{NULL, TYPE_UNKNOWN}}},
+      {"readDouble", BI_READDOUBLE, TYPE_DOUBLE, {{NULL, TYPE_UNKNOWN}}},
+      {"readBoolean", BI_READBOOLEAN, TYPE_BOOLEAN, {{NULL, TYPE_UNKNOWN}}},
+      {"toStr", BI_TOSTR, TYPE_STRING, {{"value", TYPE_ANY}}},
+      {"toInt", BI_TOINT, TYPE_INT, {{"value", TYPE_DOUBLE}}},
+      {"strLength", BI_STRLENGTH, TYPE_INT, {{"value", TYPE_STRING}}},
+      {"subStr",
+       BI_SUBSTR,
+       TYPE_STRING,
+       {{"value", TYPE_STRING}, {"start", TYPE_INT}, {"end", TYPE_INT}}},
+      {"ord", BI_ORD, TYPE_INT, {{"value", TYPE_STRING}, {"index", TYPE_INT}}},
+      {"chr", BI_CHR, TYPE_STRING, {{"code", TYPE_INT}}},
+  };
+
+  // go through each element of builtins[] and insert a symbol from it's data
+  for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
+    Symbol* func_sym = NULL;
+    ErrorCode err =
+        symtable_insert_func(table, builtins[i].name, builtins[i].ret, false, &func_sym);
+    if (err != ERR_OK) return err;
+
+    // each builtin has only one paramlist
+    err = symtable_func_add_param_list(func_sym);
+    if (err != ERR_OK) return err;
+
+    // add each param
+    for (size_t j = 0; builtins[i].params[j].name != NULL; j++) {
+      err =
+          symtable_func_add_param(func_sym, builtins[i].params[j].name, builtins[i].params[j].type);
+      if (err != ERR_OK) return err;
+    }
+
+    // set builtin flags
+    func_sym->data.func.builtin = builtins[i].id;
+    func_sym->data.func.analysis_state = ANALYSIS_DONE;
+  }
+
+  return ERR_OK;
+}
+
 ErrorCode symtable_create(SymTable** out_table) {
   if (!out_table) return ERR_INTERNAL;
 
@@ -137,7 +195,9 @@ ErrorCode symtable_create(SymTable** out_table) {
   table->current_table = global_table;
   table->count = 1;
   table->var_id_counter = 1;
-  // TODO: insert builtin functions to global scope
+
+  ErrorCode bi_err = insert_builtins(table);
+  if (bi_err != ERR_OK) return bi_err;
 
   *out_table = table;
   return ERR_OK;
