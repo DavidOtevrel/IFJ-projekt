@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <vector>
 
 extern "C" {
 #include "symtable.h"
@@ -41,6 +42,78 @@ TEST(SymTableLifeCycleTest, CreateReturnsEmptyTable) {
   Symbol* symbol = nullptr;
   EXPECT_EQ(symtable_lookup_func(table, "missing", &symbol), ERR_UNDEF);
   EXPECT_EQ(symtable_current_func(table), nullptr);
+
+  symtable_destroy(table);
+}
+
+TEST(SymTableLifeCycleTest, CreateInsertsAllBuiltinsIntoGlobalScope) {
+  struct ExpectedBuiltin {
+    const char* name;
+    BuiltinId id;
+    DataType return_type;
+    std::vector<DataType> param_types;
+  };
+
+  SymTable* table = nullptr;
+  ASSERT_EQ(symtable_create(&table), ERR_OK);
+  ASSERT_NE(table, nullptr);
+  EXPECT_EQ(symtable_current_func(table), nullptr);
+
+  const std::vector<ExpectedBuiltin> expected_builtins = {
+      {"print", BI_PRINT, TYPE_UNIT, {TYPE_ANY}},
+      {"readLine", BI_READLINE, TYPE_STRING, {}},
+      {"readInt", BI_READINT, TYPE_INT, {}},
+      {"readDouble", BI_READDOUBLE, TYPE_DOUBLE, {}},
+      {"readBoolean", BI_READBOOLEAN, TYPE_BOOLEAN, {}},
+      {"toStr", BI_TOSTR, TYPE_STRING, {TYPE_ANY}},
+      {"toInt", BI_TOINT, TYPE_INT, {TYPE_DOUBLE}},
+      {"strLength", BI_STRLENGTH, TYPE_INT, {TYPE_STRING}},
+      {"subStr", BI_SUBSTR, TYPE_STRING, {TYPE_STRING, TYPE_INT, TYPE_INT}},
+      {"ord", BI_ORD, TYPE_INT, {TYPE_STRING, TYPE_INT}},
+      {"chr", BI_CHR, TYPE_STRING, {TYPE_INT}},
+  };
+
+  for (const auto& expected : expected_builtins) {
+    SCOPED_TRACE(expected.name);
+
+    // 1. Must be found in global function namespace, NOT variable namespace
+    Symbol* fn_sym = nullptr;
+    ASSERT_EQ(symtable_lookup_func(table, expected.name, &fn_sym), ERR_OK);
+    ASSERT_NE(fn_sym, nullptr);
+
+    Symbol* var_sym = nullptr;
+    EXPECT_EQ(symtable_lookup_var(table, expected.name, &var_sym), ERR_UNDEF);
+    EXPECT_EQ(var_sym, nullptr);
+
+    // 2. Verify basic Symbol & FuncData metadata
+    EXPECT_EQ(fn_sym->kind, SYM_FUNC);
+    EXPECT_STREQ(fn_sym->name, expected.name);
+    EXPECT_EQ(fn_sym->data.func.builtin, expected.id);
+    EXPECT_EQ(fn_sym->data.func.return_type, expected.return_type);
+    EXPECT_TRUE(fn_sym->data.func.return_explicit);
+    EXPECT_FALSE(fn_sym->data.func.is_main);
+    EXPECT_FALSE(fn_sym->data.func.is_extension);
+    EXPECT_EQ(fn_sym->data.func.analysis_state, ANALYSIS_DONE);
+
+    // 3. Verify parameter list and parameter types match signature
+    ASSERT_EQ(fn_sym->data.func.list_count, 1u);
+    const ParamList& plist = fn_sym->data.func.lists[0];
+    ASSERT_EQ(plist.param_count, expected.param_types.size());
+
+    for (size_t i = 0; i < expected.param_types.size(); ++i) {
+      EXPECT_EQ(plist.params[i].type, expected.param_types[i]);
+      EXPECT_NE(plist.params[i].name, nullptr);
+    }
+
+    // 4. Attempting to redefine a built-in function must fail with ERR_REDEF
+    Symbol* redef_sym = nullptr;
+    EXPECT_EQ(symtable_insert_func(table, expected.name, expected.return_type, false, &redef_sym),
+              ERR_REDEF);
+    EXPECT_EQ(redef_sym, nullptr);
+  }
+
+  // Verify table is still strictly in the single global scope
+  EXPECT_EQ(symtable_scope_pop(table), ERR_INTERNAL);
 
   symtable_destroy(table);
 }
