@@ -106,9 +106,9 @@ typedef struct {
  * Empty lines (only whitespace or comments) are never a line end.
  */
 typedef enum {
-  EOL_FORBIDDEN,  //**< line end is a syntax error (exit code 2) */
-  EOL_OPTIONAL,   //**< line end is skipped like whitespace (INDENT / DEDENT still follow) */
-  EOL_REQUIRED  //**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
+  EOL_FORBIDDEN, /**< line end is a syntax error (exit code 2) */
+  EOL_OPTIONAL,  /**< line end is skipped like whitespace (INDENT / DEDENT still follow) */
+  EOL_REQUIRED /**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
 } EOLRule;
 
 /**
@@ -116,6 +116,8 @@ typedef enum {
  * 
  * On lexical error prints a message to stderr and exits with code 1,
  * on a syntax error (e.g. a line end where the rule does not allow it) with code 2.
+ * A line end in the file is LF (CRLF is read as LF).
+ * After a token was read by peek_token(), the rule must be the same as in that peek (see peek_token()).
  * 
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
@@ -123,6 +125,22 @@ typedef enum {
  * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
  */
 Token get_token(FILE *input, EOLRule rule);
+
+/**
+ * @brief Returns the next token without consuming it.
+ *
+ * The following get_token() returns the same token (so does another peek_token()).
+ * Both calls must use the same rule, because the line end is handled when the token is read
+ * (a line end skipped by a peek with EOL_OPTIONAL cannot be asked for later).
+ * A different rule is a bug of the caller and ends with exit code 99.
+ * The token is read from the file by this call, so a lexical or syntax error is reported here.
+ *
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ *
+ * @return copy of the next token, free it with free_token()
+ */
+Token peek_token(FILE *input, EOLRule rule);
 
 /**
  * @brief Frees the memory held by the token and sets its str to NULL.
