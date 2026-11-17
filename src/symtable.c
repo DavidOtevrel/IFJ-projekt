@@ -720,7 +720,7 @@ static const char* ext_receiver_type_str(DataType type) {
 }
 
 /**
- * @brief creates the mangled name of extension methods ('__ext$<rect_type>_<name>')
+ * @brief creates the mangled name of extension methods ('__ext$<recv_type>_<name>')
  * @param[in] recv_type type of extension receiver
  * @param[in] name name of extension method
  * @return mangled name string, or NULL on failure
