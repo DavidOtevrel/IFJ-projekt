@@ -23,6 +23,8 @@ TEST_BIN  := build/tests
 GTEST_LIBS := -lgtest -lgtest_main -pthread
 
 .PHONY: build format check build-check clean .check-tools test
+.SECONDEXPANSION:
+.PRECIOUS: $(TEST_BIN)_%
 
 
 # creates .o files into /build/obj
@@ -59,15 +61,28 @@ check: | .check-tools
 build-check: check build
 
 
-# tests
+# tests (all)
 # links all objects (except main) to gtest source files (that are #include-d) and compiles with g++
 $(TEST_BIN): $(LIB_OBJS) $(TEST_SRCS) $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -Isrc $(TEST_SRCS) $(LIB_OBJS) $(GTEST_LIBS) -o $@
 
-# compiles and runs tests
+# compiles and runs all tests
 test: $(TEST_BIN)
 	./$(TEST_BIN)
+
+
+# tests (single module via `make test-<module>`)
+$(TEST_BIN)_%: $(LIB_OBJS) $$(wildcard tests/$$*/*.cpp) $(HDRS)
+	@if [ -z "$(wildcard tests/$*/*.cpp)" ]; then \
+		echo "No test files found in tests/$*/" >&2; \
+		exit 1; \
+	fi
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -Isrc $(wildcard tests/$*/*.cpp) $(LIB_OBJS) $(GTEST_LIBS) -o $@
+
+test-%: $(TEST_BIN)_%
+	./$<
 
 
 # deletes all build files
