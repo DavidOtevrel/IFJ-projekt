@@ -384,7 +384,7 @@ static Token read_number(FILE *in) {
     c = next_char(in);
   }
 
-  // optional double suffix (d/D)
+  // optional double suffix (d/D), the spec allows it only after a fraction or an exponent
   if (is_double && (c == 'd' || c == 'D')) {
     c = next_char(in);
   }
@@ -396,10 +396,11 @@ static Token read_number(FILE *in) {
   }
   unget_char(c);
 
-  if (leading_zero)  // a number (Int or Double) cannot start with 0 followed by more digits
+  if (leading_zero &&
+      !is_double)  // an Int cannot start with 0 followed by more digits (Double can, as in Scala)
   {
     free(b.data);
-    lex_error("a number cannot start with 0 followed by more digits");
+    lex_error("an Int literal cannot start with 0 followed by more digits");
   }
 
   Token t;

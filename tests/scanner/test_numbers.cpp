@@ -135,3 +135,20 @@ TEST(Numbers, DoubleSuffixAllForms) {
 TEST(Numbers, MinusZero) {
     EXPECT_EQ(types("-0"), (std::vector<TokenType>{TOKEN_MINUS, TOKEN_INT_LITERAL, TOKEN_EOF}));
 }
+
+TEST(Numbers, DoubleLeadingZerosAllowed) {
+    expect_double("01.5", 1.5);
+    expect_double("00.5", 0.5);
+    expect_double("00e5", 0.0);
+    expect_double("0_1.5", 1.5);
+    expect_double("007.5", 7.5);
+}
+
+TEST(Numbers, DoubleSuffixOnlyAfterFractionOrExponent) {
+    EXPECT_EQ(types("1.d"), (std::vector<TokenType>{TOKEN_INT_LITERAL, TOKEN_DOT, TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_LEX_ERROR("1d", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("1D", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("1_000d", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("1dd", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("1.5d1", ERR_LEXICAL);
+}
