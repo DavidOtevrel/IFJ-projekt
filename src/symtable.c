@@ -412,9 +412,9 @@ static ErrorCode scopetable_insert(ScopeTable* table, SymbolKind kind, const cha
 
 ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
                               Symbol** out_symbol) {
+  if (out_symbol) *out_symbol = NULL;
   if (!table || !name || table->current_table == table->global_table || !table->current_function)
     return ERR_INTERNAL;
-  if (out_symbol) *out_symbol = NULL;
 
   FuncData* current_fdata = &table->current_function->data.func;
   // grow current function's Symbol** locals if needed
@@ -461,8 +461,8 @@ static char* generate_func_label(const char* name, bool is_main) {
 
 ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType return_type,
                                bool is_main, Symbol** out_symbol) {
-  if (!table || !name || table->current_table != table->global_table) return ERR_INTERNAL;
   if (out_symbol) *out_symbol = NULL;
+  if (!table || !name || table->current_table != table->global_table) return ERR_INTERNAL;
 
   char* label = generate_func_label(name, is_main);
   if (!label) return ERR_INTERNAL;
@@ -510,8 +510,9 @@ static ErrorCode scopetable_lookup(const ScopeTable* table, const char* name, Sy
 }
 
 ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** out_symbol) {
-  if (!table || !name) return ERR_INTERNAL;
   if (out_symbol) *out_symbol = NULL;
+  if (!table || !name) return ERR_INTERNAL;
+
   Symbol* found_var = NULL;
 
   for (ScopeTable* scope = table->current_table; scope->prev != NULL; scope = scope->prev) {
@@ -525,8 +526,9 @@ ErrorCode symtable_lookup_var(const SymTable* table, const char* name, Symbol** 
 }
 
 ErrorCode symtable_lookup_func(const SymTable* table, const char* name, Symbol** out_symbol) {
-  if (!table || !name) return ERR_INTERNAL;
   if (out_symbol) *out_symbol = NULL;
+  if (!table || !name) return ERR_INTERNAL;
+
   Symbol* found_func = NULL;
 
   ErrorCode err = scopetable_lookup(table->global_table, name, &found_func);
@@ -737,9 +739,9 @@ static char* get_mangled_ext_name(DataType recv_type, const char* name) {
 
 ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv_type,
                            const char* name, DataType return_type, Symbol** out_symbol) {
+  if (out_symbol) *out_symbol = NULL;
   if (!table || !recv_name || !name) return ERR_INTERNAL;
   if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  //unsupported types
-  if (out_symbol) *out_symbol = NULL;
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);
@@ -773,9 +775,9 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
 
 ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const char* name,
                             Symbol** out_symbol) {
+  if (out_symbol) *out_symbol = NULL;
   if (!table || !name) return ERR_INTERNAL;
   if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  // unsupported types
-  if (out_symbol) *out_symbol = NULL;
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);
