@@ -592,7 +592,13 @@ ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataTyp
       }
     }
   }
-  // TODO: check if name collides with existing extension reciever (EXTKW)
+
+  // check if name collides with existing extension reciever (EXTKW)
+  if (fdata->is_extension) {
+    if (strcmp(fdata->receiver.name, name) == 0) {
+      return ERR_REDEF;
+    }
+  }
 
   ParamList* last_list = &fdata->lists[fdata->list_count - 1];
   // grow Param* params if needed
@@ -631,7 +637,17 @@ ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
 
   FuncData* fdata = &func_symbol->data.func;
 
-  //TODO: insert ext reciever if an EXTKW method is being entered
+  // insert extension reciever if the entered function is an extension method (EXTKW)
+  if (fdata->is_extension) {
+    const Param* recv = &fdata->receiver;
+    Symbol* out_sym = NULL;
+    ErrorCode err = symtable_insert_var(table, recv->name, recv->type, false, &out_sym);
+    if (err != ERR_OK) {
+      symtable_leave_func(table);
+      return err;
+    }
+    out_sym->data.var.is_param = true;
+  }
 
   // insert params
   for (size_t i = 0; i < fdata->list_count; i++) {
@@ -702,32 +718,34 @@ static const char* ext_receiver_type_str(DataType type) {
 }
 
 /**
- * @brief creates the mangled name of extension methods (keyed by recv_type, method_name)
+ * @brief creates the mangled name of extension methods ('__ext$<rect_type>_<name>')
  * @param[in] recv_type type of extension receiver
  * @param[in] name name of extension method
  * @return mangled name string, or NULL on failure
  */
-static char* mangle_ext_name(DataType recv_type, const char* name) {
+static char* get_mangled_ext_name(DataType recv_type, const char* name) {
   const char* recv_type_str = ext_receiver_type_str(recv_type);
   if (!recv_type_str) return NULL;
 
-  size_t mangle_len = strlen("__ext_") + strlen(recv_type_str) + strlen("_") + strlen(name);
+  size_t mangle_len = strlen("__ext$") + strlen(recv_type_str) + strlen("_") + strlen(name);
   char* mangled_name = malloc(mangle_len + 1);
   if (!mangled_name) return NULL;
 
-  sprintf(mangled_name, "__ext_%s_%s", recv_type_str, name);
+  sprintf(mangled_name, "__ext$%s_%s", recv_type_str, name);
   return mangled_name;
 }
 
 ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv_type,
                            const char* name, DataType return_type, Symbol** out_symbol) {
   if (!table || !recv_name || !name) return ERR_INTERNAL;
+  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  //unsupported types
   if (out_symbol) *out_symbol = NULL;
 
-  // mangle name '__ext_<rect_type>_<name>'
-  char* mangled_name = mangle_ext_name(recv_type, name);
+  // generate mangled name
+  char* mangled_name = get_mangled_ext_name(recv_type, name);
   if (!mangled_name) return ERR_INTERNAL;
 
+  // copy recv_name (so it can be assigned later)
   char* recv_name_copy = malloc(strlen(recv_name) + 1);
   if (!recv_name_copy) {
     free(mangled_name);
@@ -735,7 +753,7 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
   }
   strcpy(recv_name_copy, recv_name);
 
-  // insert as normal func symbol
+  // insert as normal func with the mangled name
   Symbol* out_ext = NULL;
   ErrorCode err = symtable_insert_func(table, mangled_name, return_type, false, &out_ext);
   free(mangled_name);
@@ -744,7 +762,7 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
     return err;
   }
 
-  // enter remaining extension data
+  // assign remaining extension data
   out_ext->data.func.is_extension = true;
   out_ext->data.func.receiver.name = recv_name_copy;
   out_ext->data.func.receiver.type = recv_type;
@@ -756,13 +774,14 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
 ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const char* name,
                             Symbol** out_symbol) {
   if (!table || !name) return ERR_INTERNAL;
+  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  // unsupported types
   if (out_symbol) *out_symbol = NULL;
 
-  // get mangled name (which will be used as the key)
-  char* mangled_name = mangle_ext_name(recv_type, name);
+  // generate mangled name
+  char* mangled_name = get_mangled_ext_name(recv_type, name);
   if (!mangled_name) return ERR_INTERNAL;
 
-  // lookup func with mangled name
+  // lookup as regular func with the mangled name
   Symbol* found_ext = NULL;
   ErrorCode err = symtable_lookup_func(table, mangled_name, &found_ext);
 
