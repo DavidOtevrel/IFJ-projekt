@@ -9,6 +9,11 @@
  * @author Anna Svačinová (xsvacia00)
  */
 
+#include "ast.h"
+#include "scanner.h"
+
+// Precedence table data types
+
 /**
  * @brief terminal classes of the precedence table
  *
@@ -41,6 +46,8 @@ typedef enum TableCell {
   GRT   // >
 } TableCell;
 
+// Precedence table
+
 /**
  * @brief the precedence table
  *
@@ -66,3 +73,37 @@ static const TableCell PREC_TABLE[15][15] = {
     {EMP, EMP, EMP, EMP, EMP, EQL, EMP, EMP, EMP, EMP, EMP, EMP, EMP, EMP, EMP},  // f
     {EMP, EMP, EMP, EMP, EMP, EMP, EMP, EQL, EMP, EMP, EMP, EMP, EMP, EQL, EMP}   // .
 };
+
+// Stack data types
+
+/**
+ * @brief kind of stack element
+ *
+ * selects the active member of StackElem->data
+ */
+typedef enum StackElemKind {
+  ELEM_TERMINAL,   // terminal
+  ELEM_EXPR_NODE,  // neterminal E, (pod)strom vyrazu
+  ELEM_HANDLE      // '<', zadna data
+} StackElemKind;
+
+/** @brief element of the stack */
+typedef struct StackElem {
+  StackElemKind kind;  // ktery clen v union aktivni
+  struct StackElem* next;
+
+  union {
+    struct {
+      TableTerminalClass terminal_class;
+      Token token;  // data pro vytvoreni uzlu, cislo radku pro chybove hlaseni
+    } elem_terminal;
+    struct {
+      ExprNode* expr_node;
+    } elem_expr_node;
+  } data;
+} StackElem;
+
+/** @brief stack implemented by a linked list */
+typedef struct Stack {
+  StackElem* top;
+} Stack;
