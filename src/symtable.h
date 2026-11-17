@@ -9,6 +9,7 @@
 #define SYMTABLE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "error.h"
 #include "types.h"
@@ -43,7 +44,8 @@ typedef struct Param {
 /** @brief parameter list with parentheses (PARAMLISTS extension) */
 typedef struct ParamList {
   Param* params;
-  int count;
+  size_t param_capacity;
+  size_t param_count;
 } ParamList;
 
 /** @brief state of return type analysis for a function */
@@ -85,15 +87,16 @@ typedef struct FuncData {
 
   // PARAMLISTS
   ParamList* lists;
-  int list_count;
+  size_t list_capacity;
+  size_t list_count;
 
   // EXTKW
   bool is_extension;
   Param receiver;
 
   struct Symbol** locals;  // list of every declared local variable
-  int local_count;
-  int local_capacity;
+  size_t local_count;
+  size_t local_capacity;
 } FuncData;
 
 /* ==== Symbol struct ==== */
