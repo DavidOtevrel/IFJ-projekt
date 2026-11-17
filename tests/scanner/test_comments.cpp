@@ -122,3 +122,26 @@ TEST(Comments, OnlyWhitespaceAfterNewlineBlockComment) {
     EXPECT_EQ(types("a /* \n */   "), (std::vector<TokenType>{TOKEN_IDENTIFIER, TOKEN_EOF}));
     EXPECT_EQ(types("a /* \n */ \t \nb"), (std::vector<TokenType>{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
 }
+
+TEST(Comments, SeveralBlockCommentsAfterNewlineComment) {
+    using V = std::vector<TokenType>;
+    EXPECT_EQ(types("a /* abc\n def */ /* something\n here */\nb"), (V{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_EQ(types("a /* abc\n def */ /* x */\nb"), (V{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_EQ(types("a /* \n */ /* x */ // c\nb"), (V{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_EQ(types("a /* \n */ /* x */"), (V{TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_LEX_ERROR("a /* \n */ /* x */ b", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("a /* \n */ /* x", ERR_LEXICAL);
+}
+
+TEST(Comments, CommentSeparatesTokensInImport) {
+    using V = std::vector<TokenType>;
+    EXPECT_EQ(types("import/* c */ifj26.*"), (V{TOKEN_KW_IMPORT, TOKEN_IDENTIFIER, TOKEN_DOT, TOKEN_MUL, TOKEN_EOF}));
+    EXPECT_EQ(types("import ifj26.*"), (V{TOKEN_KW_IMPORT, TOKEN_IDENTIFIER, TOKEN_DOT, TOKEN_MUL, TOKEN_EOF}));
+}
+
+TEST(Comments, IndentationCountsOnlyLeadingSpaces) {
+    using V = std::vector<TokenType>;
+    EXPECT_EQ(types("a\n    /* c */ b"), (V{TOKEN_IDENTIFIER, TOKEN_INDENT, TOKEN_IDENTIFIER, TOKEN_DEDENT, TOKEN_EOF}));
+    EXPECT_EQ(types("a\n/* c */    b"), (V{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
+    EXPECT_EQ(types("a\n  b\n/* c */    c"), (V{TOKEN_IDENTIFIER, TOKEN_INDENT, TOKEN_IDENTIFIER, TOKEN_DEDENT, TOKEN_IDENTIFIER, TOKEN_EOF}));
+}

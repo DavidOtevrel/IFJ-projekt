@@ -853,30 +853,41 @@ static int skip_block_comment(FILE *in) {
 
 /**
  * @brief Checks that only whitespace follows a block comment that contains a newline
- * 
- * The line end itself is left for the caller, anything else is a lexical error
- * 
+ *
+ * Spaces, tabs and further block comments (with or without a newline) may follow, a '//' comment
+ * is left for the caller to skip. The line end itself is left for the caller,
+ * anything else is a lexical error
+ *
  * @param[in] in source file
  */
 static void expect_end_of_line(FILE *in) {
-  int c = next_char(in);
-  while (c == ' ' || c == '\t')  // skip spaces and tabs
-  {
-    c = next_char(in);
-  }
-  if (c == '/') {  // a '//' comment may follow, the caller skips it
-    int n = next_char(in);
-    if (n == '/') {
-      unget_char(n);
-      unget_char(c);
-      return;
+  while (1) {
+    int c = next_char(in);
+    while (c == ' ' || c == '\t')  // skip spaces and tabs
+    {
+      c = next_char(in);
     }
+    if (c == '/') {
+      int n = next_char(in);
+      if (n == '/')  // a '//' comment may follow, the caller skips it
+      {
+        unget_char(n);
+        unget_char(c);
+        return;
+      }
+      if (n == '*')  // another block comment, it is whitespace too
+      {
+        skip_block_comment(in);
+        continue;
+      }
+    }
+    if (c != '\n' && c != EOF)  // non-whitespace error
+    {
+      lex_error("a block comment containing a newline must be followed by the end of the line");
+    }
+    unget_char(c);  // leave newline for caller
+    return;
   }
-  if (c != '\n' && c != EOF)  // non-whitespace error
-  {
-    lex_error("a block comment containing a newline must be followed by the end of the line");
-  }
-  unget_char(c);  // leave newline for caller
 }
 
 /* INDENTATION */

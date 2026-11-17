@@ -131,3 +131,7 @@ TEST(Numbers, DoubleSuffixAllForms) {
     expect_double("2.5e-1D", 0.25);
     expect_double("1_0.5_0d", 10.5);
 }
+
+TEST(Numbers, MinusZero) {
+    EXPECT_EQ(types("-0"), (std::vector<TokenType>{TOKEN_MINUS, TOKEN_INT_LITERAL, TOKEN_EOF}));
+}

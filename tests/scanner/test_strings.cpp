@@ -113,3 +113,8 @@ TEST(Strings, MultiLineContentLikeOtherTokens) {
 TEST(Strings, MultiLineCrLfIsLf) {
     expect_string("\"\"\"a\r\nb\"\"\"", "a\nb");
 }
+
+TEST(Strings, MultiLineSevenQuotes) {
+    expect_string(R"STR(""""""")STR", "\"");
+    expect_string(R"STR("""""" )STR", "");
+}
