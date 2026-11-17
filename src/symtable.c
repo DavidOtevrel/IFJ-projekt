@@ -197,7 +197,10 @@ ErrorCode symtable_create(SymTable** out_table) {
   table->var_id_counter = 1;
 
   ErrorCode bi_err = insert_builtins(table);
-  if (bi_err != ERR_OK) return bi_err;
+  if (bi_err != ERR_OK) {
+    symtable_destroy(table);
+    return bi_err;
+  }
 
   *out_table = table;
   return ERR_OK;
@@ -483,7 +486,7 @@ ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType retur
 /**
  * @brief performs lookup for a symbol with matching name inside a single scope
  *
- * @param[in] scope pointer to searched scope
+ * @param[in] table scope table to be searched in
  * @param[in] name name of symbol to find
  * @param[out] out_symbol passes found symbol through pointer
  * @return ERR_OK on success, ERR_UNDEF if not found
@@ -616,6 +619,7 @@ ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
 
   // create the function's body scope
   ScopeTable* body_scope = scopetable_create();
+  if (!body_scope) return ERR_INTERNAL;
   body_scope->prev = table->global_table;
   // save pre-enter table state into
   body_scope->saved_scope = table->current_table;
