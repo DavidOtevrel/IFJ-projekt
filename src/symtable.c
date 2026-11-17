@@ -582,7 +582,7 @@ ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataTyp
 
   // check if name doesnt already exist in any ParamList
   for (size_t i = 0; i < fdata->list_count; i++) {
-    ParamList* list = &fdata->lists[i];
+    const ParamList* list = &fdata->lists[i];
     for (size_t j = 0; j < list->param_count; j++) {
       if (strcmp(list->params[j].name, name) == 0) {
         return ERR_REDEF;
@@ -633,7 +633,7 @@ ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
   for (size_t i = 0; i < fdata->list_count; i++) {
     ParamList* list = &fdata->lists[i];
     for (size_t j = 0; j < list->param_count; j++) {
-      Param* param = &list->params[j];
+      const Param* param = &list->params[j];
       Symbol* out_sym = NULL;
       ErrorCode err = symtable_insert_var(table, param->name, param->type, false, &out_sym);
       if (err != ERR_OK) {
