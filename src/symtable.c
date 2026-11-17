@@ -31,17 +31,20 @@ typedef struct Bucket {
  */
 typedef struct ScopeTable ScopeTable;
 struct ScopeTable {
-  Bucket* buckets;       /**< 1D array of buckets */
-  size_t capacity;       /**< buckets currently allocated */
-  size_t num_occupied;   /**< buckets that hold a symbol */
-  size_t num_tombstones; /**< tombstones after deletion */
-  ScopeTable* prev;
+  Bucket* buckets;         /**< 1D array of buckets */
+  size_t capacity;         /**< buckets currently allocated */
+  size_t num_occupied;     /**< buckets that hold a symbol */
+  size_t num_tombstones;   /**< tombstones after deletion */
+  ScopeTable* prev;        /**< parent scope (SLL) */
+  ScopeTable* saved_scope; /**< last active scope before enter_func() */
+  Symbol* saved_func;      /**< last active function before enter_func() */
 };
 
 /** scopes implemented via SLL stack of ScopeTable* */
 struct SymTable {
   ScopeTable* global_table;  /**< =first */
   ScopeTable* current_table; /**< =active */
+  Symbol* current_function;  /**< NULL in global, or symbol of function being analyzed */
   int count;                 /**< number of scopes */
   int var_id_counter;        /**< incrementing counter for variable unique_id */
 };
@@ -60,19 +63,23 @@ static void symbol_destroy(Symbol* symbol) {
     FuncData* function = &symbol->data.func;
     free(function->label);
 
-    for (int i = 0; i < function->list_count; i++) {
+    for (size_t i = 0; i < function->list_count; i++) {
       ParamList* list = &function->lists[i];
 
-      for (int j = 0; j < list->count; j++) {
+      for (size_t j = 0; j < list->param_count; j++) {
         free(list->params[j].name);
       }
 
       free(list->params);
     }
-
     free(function->lists);
+
+    for (size_t i = 0; i < function->local_count; i++) {
+      symbol_destroy(function->locals[i]);
+    }
+    free(function->locals);
+
     free(function->receiver.name);
-    free(function->locals);  // locals should not be deleted (only references)
   }
   free(symbol);
 }
@@ -100,14 +107,75 @@ static ScopeTable* scopetable_create(void) {
 static void scopetable_destroy(ScopeTable* table) {
   if (!table) return;
 
-  for (size_t i = 0; i < table->capacity; i++) {
-    if (table->buckets[i].state == BUCKET_OCCUPIED) {
-      symbol_destroy(table->buckets[i].symbol);
+  if (table->prev == NULL) {
+    // Symbols are free'd only when destroying global scope (global_table->prev == NULL)
+    for (size_t i = 0; i < table->capacity; i++) {
+      if (table->buckets[i].state == BUCKET_OCCUPIED) {
+        symbol_destroy(table->buckets[i].symbol);
+      }
     }
   }
 
   free(table->buckets);
   free(table);
+}
+
+/**
+ * @brief helper which inserts bultin functions to the symtable
+ * @param[in,out] table symtable which must be at the global scope
+ * @return ERR_OK on success
+ */
+static ErrorCode insert_builtins(SymTable* table) {
+  if (!table || !table->global_table || table->current_table != table->global_table ||
+      table->current_function)
+    return ERR_INTERNAL;
+
+  static const struct {
+    const char* name;
+    BuiltinId id;
+    DataType ret;
+    Param params[4];
+  } builtins[] = {
+      {"print", BI_PRINT, TYPE_UNIT, {{"value", TYPE_ANY}}},
+      {"readLine", BI_READLINE, TYPE_STRING, {{NULL, TYPE_UNKNOWN}}},
+      {"readInt", BI_READINT, TYPE_INT, {{NULL, TYPE_UNKNOWN}}},
+      {"readDouble", BI_READDOUBLE, TYPE_DOUBLE, {{NULL, TYPE_UNKNOWN}}},
+      {"readBoolean", BI_READBOOLEAN, TYPE_BOOLEAN, {{NULL, TYPE_UNKNOWN}}},
+      {"toStr", BI_TOSTR, TYPE_STRING, {{"value", TYPE_ANY}}},
+      {"toInt", BI_TOINT, TYPE_INT, {{"value", TYPE_DOUBLE}}},
+      {"strLength", BI_STRLENGTH, TYPE_INT, {{"value", TYPE_STRING}}},
+      {"subStr",
+       BI_SUBSTR,
+       TYPE_STRING,
+       {{"value", TYPE_STRING}, {"start", TYPE_INT}, {"end", TYPE_INT}}},
+      {"ord", BI_ORD, TYPE_INT, {{"value", TYPE_STRING}, {"index", TYPE_INT}}},
+      {"chr", BI_CHR, TYPE_STRING, {{"code", TYPE_INT}}},
+  };
+
+  // go through each element of builtins[] and insert a symbol from it's data
+  for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
+    Symbol* func_sym = NULL;
+    ErrorCode err =
+        symtable_insert_func(table, builtins[i].name, builtins[i].ret, false, &func_sym);
+    if (err != ERR_OK) return err;
+
+    // each builtin has only one paramlist
+    err = symtable_func_add_param_list(func_sym);
+    if (err != ERR_OK) return err;
+
+    // add each param
+    for (size_t j = 0; builtins[i].params[j].name != NULL; j++) {
+      err =
+          symtable_func_add_param(func_sym, builtins[i].params[j].name, builtins[i].params[j].type);
+      if (err != ERR_OK) return err;
+    }
+
+    // set builtin flags
+    func_sym->data.func.builtin = builtins[i].id;
+    func_sym->data.func.analysis_state = ANALYSIS_DONE;
+  }
+
+  return ERR_OK;
 }
 
 ErrorCode symtable_create(SymTable** out_table) {
@@ -127,7 +195,12 @@ ErrorCode symtable_create(SymTable** out_table) {
   table->current_table = global_table;
   table->count = 1;
   table->var_id_counter = 1;
-  // TODO: insert builtin functions to global scope
+
+  ErrorCode bi_err = insert_builtins(table);
+  if (bi_err != ERR_OK) {
+    symtable_destroy(table);
+    return bi_err;
+  }
 
   *out_table = table;
   return ERR_OK;
@@ -339,9 +412,21 @@ static ErrorCode scopetable_insert(ScopeTable* table, SymbolKind kind, const cha
 
 ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, bool is_mutable,
                               Symbol** out_symbol) {
-  if (!table || !name || table->current_table == table->global_table) return ERR_INTERNAL;
+  if (!table || !name || table->current_table == table->global_table || !table->current_function)
+    return ERR_INTERNAL;
   if (out_symbol) *out_symbol = NULL;
 
+  FuncData* current_fdata = &table->current_function->data.func;
+  // grow current function's Symbol** locals if needed
+  if (current_fdata->local_count >= current_fdata->local_capacity) {
+    size_t new_cap = current_fdata->local_capacity == 0 ? 4 : current_fdata->local_capacity * 2;
+    Symbol** tmp = realloc(current_fdata->locals, new_cap * sizeof(Symbol*));
+    if (!tmp) return ERR_INTERNAL;
+    current_fdata->locals = tmp;
+    current_fdata->local_capacity = new_cap;
+  }
+
+  // insert new variable into current scope + initialize
   Symbol* new_var = NULL;
   ErrorCode err = scopetable_insert(table->current_table, SYM_VAR, name, &new_var);
   if (err != ERR_OK) return err;
@@ -349,6 +434,9 @@ ErrorCode symtable_insert_var(SymTable* table, const char* name, DataType type, 
   new_var->data.var.type = type;
   new_var->data.var.is_mutable = is_mutable;
   new_var->data.var.unique_id = table->var_id_counter++;
+
+  // append new variable to current_function's list of locals
+  current_fdata->locals[current_fdata->local_count++] = new_var;
 
   if (out_symbol) *out_symbol = new_var;
   return ERR_OK;
@@ -398,7 +486,7 @@ ErrorCode symtable_insert_func(SymTable* table, const char* name, DataType retur
 /**
  * @brief performs lookup for a symbol with matching name inside a single scope
  *
- * @param[in] scope pointer to searched scope
+ * @param[in] table scope table to be searched in
  * @param[in] name name of symbol to find
  * @param[out] out_symbol passes found symbol through pointer
  * @return ERR_OK on success, ERR_UNDEF if not found
@@ -459,7 +547,8 @@ ErrorCode symtable_scope_push(SymTable* table) {
 }
 
 ErrorCode symtable_scope_pop(SymTable* table) {
-  if (!table || !table->current_table || table->current_table == table->global_table)
+  if (!table || !table->current_table || table->current_table == table->global_table ||
+      table->current_table->saved_scope != NULL)
     return ERR_INTERNAL;
 
   ScopeTable* deleted_scope = table->current_table;
@@ -467,6 +556,125 @@ ErrorCode symtable_scope_pop(SymTable* table) {
   table->count--;
   scopetable_destroy(deleted_scope);
   return ERR_OK;
+}
+
+ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
+  if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
+  FuncData* fdata = &func_symbol->data.func;
+
+  // grow ParamList* lists if needed
+  if (fdata->list_count >= fdata->list_capacity) {
+    size_t new_cap = fdata->list_capacity == 0 ? 4 : fdata->list_capacity * 2;
+    ParamList* tmp = realloc(fdata->lists, new_cap * sizeof(ParamList));
+    if (!tmp) return ERR_INTERNAL;
+    fdata->lists = tmp;
+    fdata->list_capacity = new_cap;
+  }
+
+  // insert new empty ParamList
+  fdata->lists[fdata->list_count++] =
+      (ParamList){.params = NULL, .param_capacity = 0, .param_count = 0};
+  return ERR_OK;
+}
+
+ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
+  if (!func_symbol || func_symbol->kind != SYM_FUNC || func_symbol->data.func.list_count == 0 ||
+      !name)
+    return ERR_INTERNAL;
+  FuncData* fdata = &func_symbol->data.func;
+
+  // check if name doesnt already exist in any ParamList
+  for (size_t i = 0; i < fdata->list_count; i++) {
+    const ParamList* list = &fdata->lists[i];
+    for (size_t j = 0; j < list->param_count; j++) {
+      if (strcmp(list->params[j].name, name) == 0) {
+        return ERR_REDEF;
+      }
+    }
+  }
+  // TODO: check if name collides with existing extension reciever (EXTKW)
+
+  ParamList* last_list = &fdata->lists[fdata->list_count - 1];
+  // grow Param* params if needed
+  if (last_list->param_count >= last_list->param_capacity) {
+    size_t new_cap = last_list->param_capacity == 0 ? 4 : last_list->param_capacity * 2;
+    Param* tmp = realloc(last_list->params, new_cap * sizeof(Param));
+    if (!tmp) return ERR_INTERNAL;
+    last_list->params = tmp;
+    last_list->param_capacity = new_cap;
+  }
+
+  // alloc+copy the name
+  char* name_copy = malloc(strlen(name) + 1);
+  if (!name_copy) return ERR_INTERNAL;
+  strcpy(name_copy, name);
+
+  // insert new Param with copied values
+  last_list->params[last_list->param_count++] = (Param){.name = name_copy, .type = type};
+  return ERR_OK;
+}
+
+ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
+  if (!table || !func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
+
+  // create the function's body scope
+  ScopeTable* body_scope = scopetable_create();
+  if (!body_scope) return ERR_INTERNAL;
+  body_scope->prev = table->global_table;
+  // save pre-enter table state into
+  body_scope->saved_scope = table->current_table;
+  body_scope->saved_func = table->current_function;
+
+  table->current_table = body_scope;
+  table->current_function = func_symbol;
+  table->count++;
+
+  FuncData* fdata = &func_symbol->data.func;
+
+  //TODO: insert ext reciever if an EXTKW method is being entered
+
+  // insert params
+  for (size_t i = 0; i < fdata->list_count; i++) {
+    ParamList* list = &fdata->lists[i];
+    for (size_t j = 0; j < list->param_count; j++) {
+      const Param* param = &list->params[j];
+      Symbol* out_sym = NULL;
+      ErrorCode err = symtable_insert_var(table, param->name, param->type, false, &out_sym);
+      if (err != ERR_OK) {
+        symtable_leave_func(table);
+        return err;
+      }
+      out_sym->data.var.is_param = true;
+    }
+  }
+
+  return ERR_OK;
+}
+
+void symtable_leave_func(SymTable* table) {
+  if (!table || table->current_table == table->global_table || !table->current_function) return;
+
+  // pop scopes until the function's outermost scope (just before global)
+  while (table->current_table != table->global_table && table->current_table->saved_scope == NULL) {
+    ScopeTable* inner = table->current_table;
+    table->current_table = inner->prev;
+    table->count--;
+    scopetable_destroy(inner);
+  }
+
+  // restore table state to what it was before entering function
+  if (table->current_table != table->global_table) {
+    ScopeTable* body_scope = table->current_table;
+    table->current_table = body_scope->saved_scope;
+    table->current_function = body_scope->saved_func;
+    table->count--;
+    scopetable_destroy(body_scope);
+  }
+}
+
+Symbol* symtable_current_func(const SymTable* table) {
+  if (!table || !table->current_function) return NULL;
+  return table->current_function;
 }
 
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
@@ -555,19 +763,19 @@ static void print_symbol_data(const Symbol* s) {
   const FuncData* f = &s->data.func;
   fprintf(stderr,
           "SYM_FUNC %s -> %s (return_explicit: %d, label: %s)\n"
-          "     ├─ flags    : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
-          "     ├─ receiver : %s : %s\n"
-          "     ├─ params   : %d list(s)\n",
+          "     ├─ flags        : state=%s, builtin_id=%s, is_main=%d, is_ext=%d\n"
+          "     ├─ receiver     : %s : %s\n"
+          "     ├─ paramlist(s) : %zu\n",
           name, convert_data_type_enum(f->return_type), f->return_explicit,
           f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
           convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
           f->receiver.name ? f->receiver.name : "(null)", convert_data_type_enum(f->receiver.type),
           f->list_count);
 
-  for (int l = 0; l < f->list_count; l++) {
+  for (size_t l = 0; l < f->list_count; l++) {
     const ParamList* list = &f->lists[l];
-    fprintf(stderr, "     │    [%d] (%d): (", l, list->count);
-    for (int p = 0; p < list->count; p++) {
+    fprintf(stderr, "     │    [%zu] (%zu param(s)): (", l, list->param_count);
+    for (size_t p = 0; p < list->param_count; p++) {
       fprintf(stderr, "%s%s: %s", p ? ", " : "",
               list->params[p].name ? list->params[p].name : "(null)",
               convert_data_type_enum(list->params[p].type));
@@ -575,8 +783,8 @@ static void print_symbol_data(const Symbol* s) {
     fprintf(stderr, ")\n");
   }
 
-  fprintf(stderr, "     └─ locals   : %d/%d [", f->local_count, f->local_capacity);
-  for (int l = 0; l < f->local_count; l++) {
+  fprintf(stderr, "     └─ locals   : %zu/%zu [", f->local_count, f->local_capacity);
+  for (size_t l = 0; l < f->local_count; l++) {
     fprintf(stderr, "%s%p", l ? ", " : "", (void*)f->locals[l]);
   }
   fprintf(stderr, "]\n");
