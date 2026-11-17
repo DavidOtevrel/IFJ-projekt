@@ -68,6 +68,18 @@ TEST(Strings, MultiLineStrings) {
     expect_string(R"("""a\tb""")", "a\\tb");
 }
 
+TEST(Strings, MultiLineExtraQuotes) {
+    expect_string(R"STR("""a"""")STR", "a\"");
+    expect_string(R"STR("""a""""")STR", "a\"\"");
+    expect_string(R"STR(""""a""")STR", "\"a");
+    expect_string(R"STR("""""""")STR", "\"\"");
+    expect_string(R"STR("""abc\""")STR", "abc\\");
+}
+
+TEST(Strings, SingleLineEscapedBackslashBeforeQuote) {
+    expect_string(R"("abc\\")", "abc\\");
+}
+
 TEST(Strings, MultiLineUnterminatedError) {
     EXPECT_LEX_ERROR(R"("""abc)", ERR_LEXICAL);
     EXPECT_LEX_ERROR(R"("""abc"")", ERR_LEXICAL);

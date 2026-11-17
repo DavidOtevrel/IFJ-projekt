@@ -114,6 +114,12 @@ TEST(Interpolation, MultiLineInterpolated) {
     expect_tokens("s\"\"\"l1\n$x\nl3\"\"\"",    {BEGIN, TEXT("l1\n"), VAR("x"), TEXT("\nl3"), END});
 }
 
+TEST(Interpolation, MultiLineExtraQuotes) {
+    expect_tokens(R"STR(s"""a"""")STR",  {BEGIN, TEXT("a\""), END});
+    expect_tokens(R"STR(s"""""""")STR",  {BEGIN, TEXT("\"\""), END});
+    expect_tokens(R"STR(s"""a""" + b)STR", {BEGIN, TEXT("a"), END, TOKEN_PLUS, ID("b")});
+}
+
 TEST(Interpolation, NotInterpolated) {
     expect_tokens(R"(xs"a")",  {ID("xs"), STR("a")});
     expect_tokens(R"(s1"a")",  {ID("s1"), STR("a")});

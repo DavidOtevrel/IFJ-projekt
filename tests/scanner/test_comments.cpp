@@ -66,7 +66,7 @@ TEST(Comments, NewlinesInCommentsInsideBrackets) {
     auto expected = std::vector<TokenType>{
         TOKEN_IDENTIFIER, TOKEN_LPAR, TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_RPAR, TOKEN_EOF
     };
-    EXPECT_EQ(types("f(a /* \n */ b)"), expected);
+    EXPECT_EQ(types("f(a /* \n */\n b)"), expected);
     EXPECT_EQ(types("f(a // c\n b)"), expected);
     EXPECT_EQ(types("f(a /* x */ b)"), expected);
 }
@@ -108,6 +108,14 @@ TEST(Comments, TokenAfterNewlineBlockCommentError) {
     EXPECT_LEX_ERROR("a /* \n */ b", ERR_LEXICAL);
     EXPECT_LEX_ERROR("/* \n */ b", ERR_LEXICAL);
     EXPECT_LEX_ERROR("a\n  /* \n */ b", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("f(a /* \n */ b)", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("f(a, /*\n*/ b)", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("f(a,\n  /*\n*/ b)", ERR_LEXICAL);
+}
+
+TEST(Comments, NewlineBlockCommentInsideBracketsChecksNextLine) {
+    EXPECT_LEX_ERROR("f(a /* \n */\nb)", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("f(a /* \n */\n\tb)", ERR_LEXICAL);
 }
 
 TEST(Comments, OnlyWhitespaceAfterNewlineBlockComment) {

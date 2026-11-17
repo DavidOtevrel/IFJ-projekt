@@ -7,24 +7,6 @@
  * 
  */
 
-/*
- * Stav implementace:
- *   krok 1: bile znaky, EOF, jednoznakove tokeny - DONE
- *   krok 2: dvouznakove operatory (== != <= >=) - DONE
- *   krok 3: identifikatory, klicova slova, @main - DONE
- *   krok 4: cisla (Int, Double); '.' za cislem bez cislice neni chyba (VALMEM: 5.toString) - DONE
- *   krok 5: retezce (jednoradkove i viceradkove) - DONE
- *   krok 6: komentare (radkove a vnorene bloky) - DONE
- *   krok 7: konce radku a odsazeni (EOL / INDENT / DEDENT) - DONE
- *   --- rozsireni (FUNEXP, BOOLTHEN, CONTROL, VALMEM, INTERPOLATEDS, EXTKW, PARAMLISTS) ---
- *   krok 8: operatory z rozsireni: '!' (zmena z kroku 2, uz neni chyba), '&&', '||', '<-' - DONE
- *   krok 9: nova klicova slova: Boolean, true, false, for, extension - DONE
- *   krok 10: interpolovane retezce s"..." a s"""...""" (INTERP_* tokeny) - DONE
- *   --- ostatni ---
- *   CRLF na konci radku se cte jako LF; samotne CR je neznamy znak
- *   peek_token()/get_token() s ruznym EOL pravidlem konci chybou 99 (chyba volajiciho)
- */
-
 #include "scanner.h"
 
 #include <stdio.h>
@@ -37,7 +19,7 @@
 
 static int line_no = 1;  // current line number
 
-#define PUSHBACK_MAX 3  // the closing '"""' of an interpolated string is pushed back as a whole
+#define PUSHBACK_MAX 4  // the closing '"""' of an interpolated string and the character after it
 static int pushback[PUSHBACK_MAX];  // pushed-back characters (stack)
 static int pushback_count = 0;
 
@@ -106,10 +88,8 @@ static int next_char(FILE *in) {
  * because next_char() counts it again.
  * 
  * @param[in] c character to push back
- * @param[in] in source file (unused, the pushback has its own stack)
  */
-static void unget_char(int c, FILE *in) {
-  (void)in;  // kept for a stable signature; the pushback is stored in our own stack
+static void unget_char(int c) {
   if (c == EOF) {
     return;  // EOF doesn't need to be pushed back; subsequent reads will return EOF anyway
   }
@@ -126,7 +106,7 @@ static void unget_char(int c, FILE *in) {
 /** @brief Returns the next character without consuming it */
 static int peek_char(FILE *in) {
   int c = next_char(in);
-  unget_char(c, in);
+  unget_char(c);
   return c;
 }
 
@@ -258,7 +238,7 @@ static Token read_word(FILE *in, int first) {
     buf_push(&b, (char)c);
     c = next_char(in);
   }
-  unget_char(c, in);
+  unget_char(c);
 
   // standalone '_' is not an identifier (used only in extensions)
   if (b.len == 1 && b.data[0] == '_') {
@@ -301,7 +281,7 @@ static Token read_at_main(FILE *in) {
   if (c != EOF && is_id_char(c)) {
     lex_error("identifier cannot continue after '@main'");
   }
-  unget_char(c, in);
+  unget_char(c);
   return make_token(TOKEN_AT_MAIN);
 }
 
@@ -321,7 +301,7 @@ static Token read_op_with_optional_eq(FILE *in, TokenType single, TokenType with
     return make_token(with_eq);
   }
   // not '=', push back
-  unget_char(c, in);
+  unget_char(c);
   return make_token(single);
 }
 
@@ -356,7 +336,7 @@ static size_t read_digits(FILE *in, Buffer *b) {
       break;
     }
   }
-  unget_char(c, in);
+  unget_char(c);
   return count;
 }
 
@@ -393,7 +373,7 @@ static Token read_number(FILE *in) {
     if (c == '+' || c == '-') {
       buf_push(&b, (char)c);
     } else {
-      unget_char(c, in);
+      unget_char(c);
     }
 
     if (read_digits(in, &b) == 0) {
@@ -414,7 +394,7 @@ static Token read_number(FILE *in) {
     free(b.data);
     lex_error("invalid character in a numeric literal");
   }
-  unget_char(c, in);
+  unget_char(c);
 
   if (leading_zero)  // a number (Int or Double) cannot start with 0 followed by more digits
   {
@@ -481,7 +461,7 @@ static Token read_single_line_string(FILE *in, int start_line) {
 
     if (c == '\n')  // newlines not allowed here
     {
-      unget_char(c, in);
+      unget_char(c);
       free(b.data);
       lex_error("newline inside a single-line string literal");
     }
@@ -506,7 +486,7 @@ static Token read_single_line_string(FILE *in, int start_line) {
           buf_push(&b, '\t');
           break;
         default:
-          if (e == '\n') unget_char(e, in);
+          if (e == '\n') unget_char(e);
           free(b.data);
           lex_error("invalid escape sequence in a string literal");
       }
@@ -546,17 +526,26 @@ static Token read_multi_line_string(FILE *in, int start_line) {
       if (c2 == '"') {
         int c3 = next_char(in);
         if (c3 == '"') {
+          int c4 = next_char(in);
+          if (c4 == '"') {
+            buf_push(&b, '"');
+            unget_char(c4);
+            unget_char('"');
+            unget_char('"');
+            continue;
+          }
+          unget_char(c4);
           break;  // closing triple quote found
         }
         // only two quotes inside text
         buf_push(&b, '"');
         buf_push(&b, '"');
-        unget_char(c3, in);
+        unget_char(c3);
         continue;
       }
       // only one quote inside text
       buf_push(&b, '"');
-      unget_char(c2, in);
+      unget_char(c2);
       continue;
     }
     buf_push(&b, (char)c);  // regular character
@@ -607,11 +596,11 @@ static Token read_interp_begin(FILE *in) {
       multiline = 1;
     } else  // s"" is an empty string, its closing quote is read again by the next call
     {
-      unget_char(c2, in);
-      unget_char(c1, in);
+      unget_char(c2);
+      unget_char(c1);
     }
   } else {
-    unget_char(c1, in);
+    unget_char(c1);
   }
 
   interp_push(multiline);
@@ -636,7 +625,7 @@ static Token read_interp_var(FILE *in, int first) {
     buf_push(&b, (char)c);
     c = next_char(in);
   }
-  unget_char(c, in);
+  unget_char(c);
 
   // standalone '_' is not an identifier
   if (b.len == 1 && b.data[0] == '_') {
@@ -686,7 +675,7 @@ static Token read_interp_part(FILE *in) {
 
     if (c == '\n' && !ctx->multiline)  // newlines are allowed only in s"""..."""
     {
-      unget_char(c, in);
+      unget_char(c);
       free(b.data);
       lex_error("newline inside a single-line interpolated string literal");
     }
@@ -698,7 +687,7 @@ static Token read_interp_part(FILE *in) {
         if (c2 != '"')  // only one quote inside the text
         {
           buf_push(&b, '"');
-          unget_char(c2, in);
+          unget_char(c2);
           continue;
         }
 
@@ -707,16 +696,25 @@ static Token read_interp_part(FILE *in) {
         {
           buf_push(&b, '"');
           buf_push(&b, '"');
-          unget_char(c3, in);
+          unget_char(c3);
           continue;
         }
+        int c4 = next_char(in);
+        if (c4 == '"') {
+          buf_push(&b, '"');
+          unget_char(c4);
+          unget_char('"');
+          unget_char('"');
+          continue;
+        }
+        unget_char(c4);
         quotes = 3;
       }
 
       if (b.len > 0)  // return the text first, the closing quote(s) are read again
       {
         for (int i = 0; i < quotes; i++) {
-          unget_char('"', in);
+          unget_char('"');
         }
         return make_interp_text_token(&b);
       }
@@ -746,7 +744,7 @@ static Token read_interp_part(FILE *in) {
           buf_push(&b, '\t');
           break;
         default:
-          if (e == '\n') unget_char(e, in);
+          if (e == '\n') unget_char(e);
           free(b.data);
           lex_error("invalid escape sequence in an interpolated string literal");
       }
@@ -769,8 +767,8 @@ static Token read_interp_part(FILE *in) {
 
       if (b.len > 0)  // return the text first, '$' and what follows it are read again
       {
-        unget_char(n, in);
-        unget_char('$', in);
+        unget_char(n);
+        unget_char('$');
         return make_interp_text_token(&b);
       }
 
@@ -796,7 +794,7 @@ static void skip_line_comment(FILE *in) {
   {
     c = next_char(in);
   }
-  unget_char(c, in);  // leave new line for caller
+  unget_char(c);  // leave new line for caller
 }
 
 /**
@@ -869,8 +867,8 @@ static void expect_end_of_line(FILE *in) {
   if (c == '/') {  // a '//' comment may follow, the caller skips it
     int n = next_char(in);
     if (n == '/') {
-      unget_char(n, in);
-      unget_char(c, in);
+      unget_char(n);
+      unget_char(c);
       return;
     }
   }
@@ -878,34 +876,48 @@ static void expect_end_of_line(FILE *in) {
   {
     lex_error("a block comment containing a newline must be followed by the end of the line");
   }
-  unget_char(c, in);  // leave newline for caller
+  unget_char(c);  // leave newline for caller
 }
 
 /* INDENTATION */
 
 /**
+ * @brief Reads the leading whitespace of a physical line and counts the spaces
+ * 
+ * A tab is only remembered in has_tab (it is an error on a non-empty line).
+ * The first character after the whitespace is left in the input.
+ * 
+ * @param[in] in source file
+ * @param[out] has_tab set to 1 if the whitespace contains a tab, otherwise 0
+ *
+ * @return number of leading spaces
+ */
+static int measure_leading_whitespace(FILE *in, int *has_tab) {
+  int spaces = 0;
+  *has_tab = 0;
+
+  int c = next_char(in);
+  while (c == ' ' || c == '\t') {
+    if (c == ' ') {
+      spaces++;
+    } else {
+      *has_tab = 1;
+    }
+    c = next_char(in);
+  }
+  unget_char(c);  // the first character after the indentation is not ours
+  return spaces;
+}
+
+/**
  * @brief Measures the leading spaces of a new physical line
- * 
- * A tab is only remembered (it is an error on a non-empty line)
- * 
+ *
  * @param[in] in source file
  */
 static void measure_indentation(FILE *in) {
   at_line_start = 0;
   line_pending = 1;
-  line_indent = 0;
-  line_has_tab = 0;
-
-  int c = next_char(in);
-  while (c == ' ' || c == '\t') {
-    if (c == ' ') {
-      line_indent++;
-    } else {
-      line_has_tab = 1;
-    }
-    c = next_char(in);
-  }
-  unget_char(c, in);  // the first character after the indentation is not ours
+  line_indent = measure_leading_whitespace(in, &line_has_tab);
 }
 
 /** @brief Creates the stack of indentation levels (level 0 = no block is always at the bottom) */
@@ -949,27 +961,18 @@ static void indent_push(int level) {
  */
 static void measure_continuation(FILE *in) {
   cont_pending = 1;
-  cont_indent = 0;
-  cont_has_tab = 0;
-
-  int c = next_char(in);
-  while (c == ' ' || c == '\t') {
-    if (c == ' ') {
-      cont_indent++;
-    } else {
-      cont_has_tab = 1;
-    }
-    c = next_char(in);
-  }
-  unget_char(c, in);
+  cont_indent = measure_leading_whitespace(in, &cont_has_tab);
 }
 
 /**
  * @brief Compares the indentation of the current line with the stack of open blocks
  * 
- * @return TOKEN_INDENT, TOKEN_DEDENT (further ones are stored in pending_dedent), or -1 if nothing changes 
+ * @param[out] type TOKEN_INDENT or TOKEN_DEDENT (further DEDENTs are stored in pending_dedent),
+ *                  set only when the indentation changes
+ *
+ * @return 1 if the indentation changes, 0 otherwise
  */
-static int indentation_changes(void) {
+static int indentation_changes(TokenType *type) {
   if (line_has_tab) {
     lex_error("tab character in the indentation");
   }
@@ -977,7 +980,8 @@ static int indentation_changes(void) {
   if (line_indent > indent_stack[indent_top])  // deeper -> a new block starts
   {
     indent_push(line_indent);
-    return TOKEN_INDENT;
+    *type = TOKEN_INDENT;
+    return 1;
   }
 
   if (line_indent < indent_stack[indent_top])  // shallower -> close blocks until the level matches
@@ -993,9 +997,10 @@ static int indentation_changes(void) {
       lex_error("inconsistent indentation");
     }
     pending_dedent = closed - 1;  // the first DEDENT is returned right now
-    return TOKEN_DEDENT;
+    *type = TOKEN_DEDENT;
+    return 1;
   }
-  return -1;
+  return 0;
 }
 
 /* TOKEN SCANNING */
@@ -1103,12 +1108,8 @@ static Token scan_token(FILE *input, EOLRule rule) {
         next_char(input);
         if (skip_block_comment(input))  // it contains a newline -> acts as the end of a line
         {
-          if (paren_depth > 0) {
-            newline_since_token = 1;
-          } else {
-            expect_end_of_line(
-                input);  // nothing but whitespace may follow, the newline itself is handled above
-          }
+          // nothing but whitespace may follow, the newline itself is handled above
+          expect_end_of_line(input);
         }
         continue;
       }
@@ -1134,10 +1135,10 @@ static Token scan_token(FILE *input, EOLRule rule) {
     // the indentation of the line decides on the INDENT / DEDENT
     if (line_pending) {
       line_pending = 0;
-      int change = indentation_changes();
-      if (change != -1) {
-        unget_char(c, input);  // the token itself is read by the next call
-        return make_token((TokenType)change);
+      TokenType change;
+      if (indentation_changes(&change)) {
+        unget_char(c);  // the token itself is read by the next call
+        return make_token(change);
       }
     }
     break;
@@ -1154,7 +1155,7 @@ static Token scan_token(FILE *input, EOLRule rule) {
 
   // number starting with a digit: give the digit back, read_number reads the whole lexeme
   if (is_digit(c)) {
-    unget_char(c, input);
+    unget_char(c);
     return read_number(input);
   }
 
@@ -1174,13 +1175,13 @@ static Token scan_token(FILE *input, EOLRule rule) {
           return read_multi_line_string(input, start_line);
         }
         // two quotes only: "" (empty string)
-        unget_char(c2, input);
+        unget_char(c2);
         Buffer b;
         buf_init(&b);
         return make_string_token(&b, start_line);
       }
       // single quote followed by something else "..."
-      unget_char(c1, input);
+      unget_char(c1);
       return read_single_line_string(input, start_line);
     }
 
@@ -1210,7 +1211,7 @@ static Token scan_token(FILE *input, EOLRule rule) {
     // '.' is either the start of a number (.5) or TOKEN_DOT
     case '.':
       if (is_digit(peek_char(input))) {
-        unget_char('.', input);
+        unget_char('.');
         return read_number(input);
       }
       return make_token(TOKEN_DOT);
@@ -1238,7 +1239,7 @@ static Token scan_token(FILE *input, EOLRule rule) {
       if (next == '-') {
         return make_token(TOKEN_LARROW);
       }
-      unget_char(next, input);
+      unget_char(next);
       return make_token(TOKEN_LT);
     }
     case '>':
