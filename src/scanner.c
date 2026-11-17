@@ -27,7 +27,7 @@
 
 #include "scanner.h"
 
-#include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -56,17 +56,22 @@ static int line_has_token =
 static int paren_depth = 0;   // depth of round brackets (a newline inside them is only whitespace)
 static int cont_pending = 0;  // inside brackets: continuation line measured, no token yet
 static int cont_indent = 0;   // leading spaces of that continuation line
+static int cont_close_only =
+    0;                        // ')' stands at the indent of the logical line: it must end the line
 static int cont_has_tab = 0;  // its leading whitespace contains a tab
 static int newline_since_token =
     0;  // inside brackets: a line end was passed since the last returned token
 static TokenType last_token =
     TOKEN_EOF;  // last returned token (EOL / INDENT / DEDENT do not count)
 
+static void lex_error(const char *msg);
+static void internal_error_msg(const char *msg);
+
 /**
  * @brief Reads a character (pushed-back ones first) and counts lines.
  *
  * A CRLF pair from the file is returned as a single LF (files with Windows line ends),
- * a lone CR is returned as it is and is later rejected as an unknown character.
+ * a lone CR is a lexical error.
  *
  * @param[in] in source file
  *
@@ -82,8 +87,8 @@ static int next_char(FILE *in) {
       int n = getc(in);
       if (n == '\n') {
         c = '\n';  // CRLF -> LF
-      } else if (n != EOF) {
-        ungetc(n, in);  // the pushback stack is empty here, so this character is read right after c
+      } else {
+        lex_error("standalone carriage return '\\r' is not allowed");
       }
     }
   }
@@ -112,7 +117,9 @@ static void unget_char(int c, FILE *in) {
   if (c == '\n') {
     line_no--;
   }
-  assert(pushback_count < PUSHBACK_MAX);
+  if (pushback_count >= PUSHBACK_MAX) {
+    internal_error_msg("pushback buffer overflow");
+  }
   pushback[pushback_count++] = c;
 }
 
@@ -409,16 +416,17 @@ static Token read_number(FILE *in) {
   }
   unget_char(c, in);
 
+  if (leading_zero)  // a number (Int or Double) cannot start with 0 followed by more digits
+  {
+    free(b.data);
+    lex_error("a number cannot start with 0 followed by more digits");
+  }
+
   Token t;
   if (is_double) {
     t = make_token(TOKEN_DOUBLE_LITERAL);
     t.value.d = strtod(b.data, NULL);
   } else {
-    if (leading_zero)  // disallow leading zero for int
-    {
-      free(b.data);
-      lex_error("non-zero Int literal cannot start with 0");
-    }
     t = make_token(TOKEN_INT_LITERAL);
     t.value.i = strtoll(b.data, NULL, 10);
   }
@@ -558,10 +566,10 @@ static Token read_multi_line_string(FILE *in, int start_line) {
 
 /* INTERPOLATED STRING: s"..." and s"""...""" */
 
-#define INTERP_MAX_DEPTH 16  // how many interpolated strings may be nested in '${ ... }
+#define INTERP_MAX_DEPTH 16  // how many interpolated strings may be nested in '${ ... }'
 
 /** @brief State of one interpolated string that is being read. */
-typedef struct scanner {
+typedef struct {
   int multiline; /**< 1 for s"""...""" (nothing is escaped), 0 for s"..." */
   int in_expr;   /**< 1 inside '${ ... }' (normal tokens are read), 0 in the text part */
 } InterpContext;
@@ -858,6 +866,14 @@ static void expect_end_of_line(FILE *in) {
   {
     c = next_char(in);
   }
+  if (c == '/') {  // a '//' comment may follow, the caller skips it
+    int n = next_char(in);
+    if (n == '/') {
+      unget_char(n, in);
+      unget_char(c, in);
+      return;
+    }
+  }
   if (c != '\n' && c != EOF)  // non-whitespace error
   {
     lex_error("a block comment containing a newline must be followed by the end of the line");
@@ -1106,7 +1122,9 @@ static Token scan_token(FILE *input, EOLRule rule) {
         lex_error("tab character in the indentation");
       }
       // it must be indented more than the logical line; a closing bracket may stand at the same level
-      if (cont_indent <= line_indent && c != ')') {
+      if (cont_indent == line_indent && c == ')' && paren_depth == 1) {
+        cont_close_only = 1;  // allowed only for the outermost ')' with nothing after it
+      } else if (cont_indent <= line_indent) {
         lex_error(
             "a line continued inside brackets must be indented more than the start of the logical "
             "line");
@@ -1177,6 +1195,10 @@ static Token scan_token(FILE *input, EOLRule rule) {
       }
       if (paren_depth > 0) {
         paren_depth--;
+      }
+      if (cont_close_only) {
+        cont_close_only = 0;
+        expect_end_of_line(input);
       }
       return make_token(TOKEN_RPAR);
     case ',':
@@ -1408,6 +1430,7 @@ void scanner_reset(void) {
   paren_depth = 0;
   cont_pending = 0;
   cont_indent = 0;
+  cont_close_only = 0;
   cont_has_tab = 0;
   newline_since_token = 0;
   last_token = TOKEN_EOF;
