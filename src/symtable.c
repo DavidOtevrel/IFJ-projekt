@@ -677,6 +677,100 @@ Symbol* symtable_current_func(const SymTable* table) {
   return table->current_function;
 }
 
+/**
+ * @brief converts receiver DataType to a lowercase string (used for extension mangling)
+ * @param[in] type type to convert
+ * @return lowercase type name, NULL if type cant be an extension receiver
+ */
+static const char* ext_receiver_type_str(DataType type) {
+  switch (type) {
+    case TYPE_INT:
+      return "int";
+    case TYPE_DOUBLE:
+      return "double";
+    case TYPE_STRING:
+      return "string";
+    case TYPE_UNIT:
+      return "unit";
+    case TYPE_BOOLEAN:
+      return "boolean";
+    case TYPE_UNKNOWN:
+    case TYPE_ANY:
+    default:
+      return NULL;
+  }
+}
+
+/**
+ * @brief creates the mangled name of extension methods (keyed by recv_type, method_name)
+ * @param[in] recv_type type of extension receiver
+ * @param[in] name name of extension method
+ * @return mangled name string, or NULL on failure
+ */
+static char* mangle_ext_name(DataType recv_type, const char* name) {
+  const char* recv_type_str = ext_receiver_type_str(recv_type);
+  if (!recv_type_str) return NULL;
+
+  size_t mangle_len = strlen("__ext_") + strlen(recv_type_str) + strlen("_") + strlen(name);
+  char* mangled_name = malloc(mangle_len + 1);
+  if (!mangled_name) return NULL;
+
+  sprintf(mangled_name, "__ext_%s_%s", recv_type_str, name);
+  return mangled_name;
+}
+
+ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv_type,
+                           const char* name, DataType return_type, Symbol** out_symbol) {
+  if (!table || !recv_name || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+
+  // mangle name '__ext_<rect_type>_<name>'
+  char* mangled_name = mangle_ext_name(recv_type, name);
+  if (!mangled_name) return ERR_INTERNAL;
+
+  char* recv_name_copy = malloc(strlen(recv_name) + 1);
+  if (!recv_name_copy) {
+    free(mangled_name);
+    return ERR_INTERNAL;
+  }
+  strcpy(recv_name_copy, recv_name);
+
+  // insert as normal func symbol
+  Symbol* out_ext = NULL;
+  ErrorCode err = symtable_insert_func(table, mangled_name, return_type, false, &out_ext);
+  free(mangled_name);
+  if (err != ERR_OK) {
+    free(recv_name_copy);
+    return err;
+  }
+
+  // enter remaining extension data
+  out_ext->data.func.is_extension = true;
+  out_ext->data.func.receiver.name = recv_name_copy;
+  out_ext->data.func.receiver.type = recv_type;
+
+  if (out_symbol) *out_symbol = out_ext;
+  return ERR_OK;
+}
+
+ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const char* name,
+                            Symbol** out_symbol) {
+  if (!table || !name) return ERR_INTERNAL;
+  if (out_symbol) *out_symbol = NULL;
+
+  // get mangled name (which will be used as the key)
+  char* mangled_name = mangle_ext_name(recv_type, name);
+  if (!mangled_name) return ERR_INTERNAL;
+
+  // lookup func with mangled name
+  Symbol* found_ext = NULL;
+  ErrorCode err = symtable_lookup_func(table, mangled_name, &found_ext);
+
+  free(mangled_name);
+  if (out_symbol) *out_symbol = found_ext;
+  return err;
+}
+
 /* ==== functions (+helpers) for printing the symbol table (debug only) ==== */
 
 static const char* convert_data_type_enum(DataType type) {

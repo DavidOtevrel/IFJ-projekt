@@ -285,7 +285,7 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
  * @param[out] out_symbol symbol of found method
  * @return ERR_OK on success, ERR_UNDEF if not found
  */
-ErrorCode symtable_find_ext(const SymTable* t, DataType recv_type, const char* name,
+ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const char* name,
                             Symbol** out_symbol);
 
 /* ==== Tools ==== */
