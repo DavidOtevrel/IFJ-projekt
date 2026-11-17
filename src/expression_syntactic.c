@@ -8,8 +8,11 @@
  * 
  * @author Anna Svačinová (xsvacia00)
  */
+#include <stdbool.h>
+#include <stdlib.h>
 
 #include "ast.h"
+#include "error.h"
 #include "scanner.h"
 
 // Precedence table data types
@@ -107,3 +110,95 @@ typedef struct StackElem {
 typedef struct Stack {
   StackElem* top;
 } Stack;
+
+// Functions
+
+// Stack functions
+
+/**
+ * @brief creates an empty stack
+ *
+ * @param[out] stack stack to initialize
+ */
+static void stack_init(Stack* stack) { stack->top = NULL; }
+
+/**
+ * @brief pushes an element on the top
+ *
+ * the pointer to the next element is ignored and set automatically
+ *
+ * @param[in,out] stack stack to modify
+ * @param[in] input_elem element to push, copied into the stack
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure (the stack is unchanged, the caller keeps ownership)
+ */
+static ErrorCode stack_push(Stack* stack, StackElem input_elem) {
+  StackElem* new_elem = (StackElem*)malloc(sizeof(StackElem));
+  if (new_elem == NULL) {
+    return ERR_INTERNAL;
+  }
+  new_elem->kind = input_elem.kind;
+  new_elem->data = input_elem.data;
+  new_elem->next = stack->top;
+  stack->top = new_elem;
+  return ERR_OK;
+}
+
+/**
+ * @brief removes the element on the top, does nothing if the stack is empty
+ *
+ * also frees string held by token if the element is a terminal
+ *
+ * @param[in,out] stack stack to modify
+ */
+static void stack_pop(Stack* stack) {
+  if (stack->top != NULL) {
+    StackElem* elem = stack->top;
+    stack->top = stack->top->next;  // novy vrchol
+    if (elem->kind == ELEM_TERMINAL) {
+      free_token(&elem->data.elem_terminal.token);
+    }
+    free(elem);  // uvolnime stary vrchol
+  }
+}
+
+/**
+ * @brief copies the element on the top, the stack is left unchanged
+ *
+ * the pointer to the next element of the copy is invalid and set to NULL
+ *
+ * @param[in] stack stack to read from
+ * @param[out] top_elem copy of the element on the top
+ * @return ERR_OK on success, ERR_INTERNAL if the stack is empty
+ */
+static ErrorCode stack_top(Stack* stack, StackElem* top_elem) {
+  if (stack->top == NULL) {
+    return ERR_INTERNAL;
+  }
+  *top_elem = *(stack->top);  // dereference
+  top_elem->next = NULL;
+  return ERR_OK;
+}
+
+/**
+ * @brief tests whether the stack is empty
+ *
+ * @param[in] stack stack to test
+ * @return true if the stack is empty, false if not
+ */
+static bool stack_is_empty(Stack* stack) { return (stack->top == NULL); }
+
+/**
+ * @brief removes all elements from the stack
+ *
+ * also frees expression tree if the element is an expression node (needed for cleanup on error)
+ *
+ * @param[in,out] stack stack to clear
+ */
+static void stack_clear(Stack* stack) {
+  while (!stack_is_empty(stack)) {  // prochazime zasobnik
+    if (stack->top->kind == ELEM_EXPR_NODE) {
+      ast_expr_destroy(stack->top->data.elem_expr_node.expr_node);
+    }
+    stack_pop(stack);
+  }
+}
