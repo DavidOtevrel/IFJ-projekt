@@ -180,6 +180,60 @@ static ErrorCode stack_top(Stack* stack, StackElem* top_elem) {
 }
 
 /**
+ * @brief copies the terminal element closest to the top, the stack is left unchanged
+ *
+ * the pointer to the next element of the copy is invalid and set to NULL
+ *
+ * @param[in] stack stack to read from
+ * @param[out] topmost_terminal copy of the terminal element closest to the top
+ * @return ERR_OK on success, ERR_INTERNAL if terminal element is not found
+ */
+static ErrorCode stack_topmost_terminal(Stack* stack, StackElem* topmost_terminal) {
+  for (StackElem* elem = stack->top; elem != NULL; elem = elem->next) {  // prochazime zasobnik
+    if (elem->kind == ELEM_TERMINAL) {
+      *topmost_terminal = *elem;
+      topmost_terminal->next = NULL;
+      return ERR_OK;
+    }
+  }
+  return ERR_INTERNAL;
+}
+
+/**
+ * @brief inserts the handle element directly above the terminal element closest to the top
+ *
+ * @param[in,out] stack stack to modify
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure or if terminal element is not found
+ */
+static ErrorCode stack_insert_handle(Stack* stack) {
+  StackElem* prev_elem = NULL;
+  StackElem* topmost_terminal = NULL;
+  for (StackElem* elem = stack->top; elem != NULL; elem = elem->next) {  // prochazime zasobnik
+    if (elem->kind == ELEM_TERMINAL) {
+      topmost_terminal = elem;
+      break;
+    }
+    prev_elem = elem;
+  }
+  if (topmost_terminal == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  StackElem* handle_elem = (StackElem*)malloc(sizeof(StackElem));
+  if (handle_elem == NULL) {
+    return ERR_INTERNAL;
+  }
+  handle_elem->kind = ELEM_HANDLE;
+  handle_elem->next = topmost_terminal;
+  if (prev_elem == NULL) {  // na vrcholu
+    stack->top = handle_elem;
+  } else {
+    prev_elem->next = handle_elem;
+  }
+  return ERR_OK;
+}
+
+/**
  * @brief tests whether the stack is empty
  *
  * @param[in] stack stack to test
