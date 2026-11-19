@@ -258,3 +258,64 @@ static void stack_clear(Stack* stack) {
     stack_pop(stack);
   }
 }
+
+// Token to terminal class conversion function
+
+/**
+ * @brief converts a token type to a terminal class of the precedence table
+ *
+ * @param[in] type token type from the scanner
+ * @param[in] prev_operand_or_rparen true if the previous token was an operand or ')'
+ * @return terminal class of the token
+ */
+static TableTerminalClass token_to_terminal_class(TokenType type, bool prev_operand_or_rparen) {
+  switch (type) {
+    // unarni - nebo binarni + -
+    case TOKEN_MINUS:
+      if (prev_operand_or_rparen) {
+        return TCLASS_ADD_SUB;
+      } else {
+        return TCLASS_NEG;
+      }
+
+    // * /
+    case TOKEN_MUL:
+    case TOKEN_DIV:
+      return TCLASS_MUL_DIV;
+
+    // + -
+    case TOKEN_PLUS:
+      return TCLASS_ADD_SUB;
+
+    // < <= > >=
+    case TOKEN_LT:
+    case TOKEN_LE:
+    case TOKEN_GT:
+    case TOKEN_GE:
+      return TCLASS_ORDERING;
+
+    // == !=
+    case TOKEN_EQ:
+    case TOKEN_NEQ:
+      return TCLASS_EQUALITY;
+
+    // (
+    case TOKEN_LPAR:
+      return TCLASS_LPAREN;
+
+    // )
+    case TOKEN_RPAR:
+      return TCLASS_RPAREN;
+
+    // i
+    case TOKEN_IDENTIFIER:
+    case TOKEN_INT_LITERAL:
+    case TOKEN_DOUBLE_LITERAL:
+    case TOKEN_STRING_LITERAL:
+      return TCLASS_ID;
+
+    // $
+    default:
+      return TCLASS_EXPR_END;
+  }
+}
