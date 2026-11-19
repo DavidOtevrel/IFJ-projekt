@@ -123,3 +123,8 @@ TEST(Words, RealisticSequence) {
         TOKEN_EOF
     }));
 }
+
+TEST(Words, StandaloneAtBeforeNewlineReportsCorrectLine)
+{
+    EXPECT_EXIT(lex("@\n"), ::testing::ExitedWithCode(ERR_LEXICAL), "line 1");
+}

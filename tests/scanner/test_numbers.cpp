@@ -152,3 +152,9 @@ TEST(Numbers, DoubleSuffixOnlyAfterFractionOrExponent) {
     EXPECT_LEX_ERROR("1dd", ERR_LEXICAL);
     EXPECT_LEX_ERROR("1.5d1", ERR_LEXICAL);
 }
+
+TEST(Numbers, DoubleOverflowError)
+{
+    EXPECT_LEX_ERROR("1e309", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("1e999", ERR_LEXICAL);
+}

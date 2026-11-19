@@ -145,3 +145,8 @@ TEST(Comments, IndentationCountsOnlyLeadingSpaces) {
     EXPECT_EQ(types("a\n/* c */    b"), (V{TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_EOF}));
     EXPECT_EQ(types("a\n  b\n/* c */    c"), (V{TOKEN_IDENTIFIER, TOKEN_INDENT, TOKEN_IDENTIFIER, TOKEN_DEDENT, TOKEN_IDENTIFIER, TOKEN_EOF}));
 }
+
+TEST(Comments, TrailingSlashBeforeNewlineReportsCorrectLine)
+{
+    EXPECT_EXIT(lex("a /* \n */ /\n"), ::testing::ExitedWithCode(ERR_LEXICAL), "line 2");
+}

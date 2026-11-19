@@ -9,6 +9,7 @@
 
 #include "scanner.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -219,6 +220,23 @@ static const struct {
 };
 
 /**
+ * @brief Looks a name up in the keyword table (case-sensitive)
+ *
+ * @param[in] name identifier text
+ *
+ * @return the keyword token type, or -1 if name is not a keyword
+ */
+static int keyword_type(const char *name) {
+  size_t count = sizeof(keywords) / sizeof(keywords[0]);
+  for (size_t i = 0; i < count; i++) {
+    if (strcmp(name, keywords[i].name) == 0) {
+      return keywords[i].type;
+    }
+  }
+  return -1;
+}
+
+/**
  * @brief Reads an identifier or a keyword (case-sensitive)
  * 
  * The character that ends the word is pushed back.
@@ -247,12 +265,10 @@ static Token read_word(FILE *in, int first) {
   }
 
   // is it a keyword
-  size_t count = sizeof(keywords) / sizeof(keywords[0]);
-  for (size_t i = 0; i < count; i++) {
-    if (strcmp(b.data, keywords[i].name) == 0) {
-      free(b.data);
-      return make_token(keywords[i].type);
-    }
+  int kw = keyword_type(b.data);
+  if (kw != -1) {
+    free(b.data);
+    return make_token((TokenType)kw);
   }
   Token t = make_token(TOKEN_IDENTIFIER);
   t.str = b.data;  // memory ownership is transferred to the token; freed by free_token
@@ -273,6 +289,7 @@ static Token read_at_main(FILE *in) {
   for (const char *p = expected; *p != '\0'; p++) {
     int c = next_char(in);
     if (c != *p) {
+      unget_char(c);
       lex_error("'@' must be immediately followed by 'main'");
     }
   }
@@ -407,6 +424,10 @@ static Token read_number(FILE *in) {
   if (is_double) {
     t = make_token(TOKEN_DOUBLE_LITERAL);
     t.value.d = strtod(b.data, NULL);
+    if (isinf(t.value.d)) {
+      free(b.data);
+      lex_error("a Double literal is out of range");
+    }
   } else {
     t = make_token(TOKEN_INT_LITERAL);
     t.value.i = strtoll(b.data, NULL, 10);
@@ -634,14 +655,21 @@ static Token read_interp_var(FILE *in, int first) {
     lex_error("standalone '_' is not a valid identifier");
   }
 
+  // a keyword is not an identifier, so it cannot be used after '$'
+  if (keyword_type(b.data) != -1) {
+    free(b.data);
+    lex_error("a keyword cannot be used as a name after '$'");
+  }
+
   Token t = make_token(TOKEN_INTERP_VAR);
   t.str = b.data;  // memory ownership is transferred to the token
   return t;
 }
 
 /** @brief Wraps the buffer into a text token of an interpolated string (the token takes over the buffer memory) */
-static Token make_interp_text_token(Buffer *b) {
+static Token make_interp_text_token(Buffer *b, int start_line) {
   Token t = make_token(TOKEN_INTERP_TEXT);
+  t.line = start_line;
   t.str = b->data;
   return t;
 }
@@ -663,6 +691,7 @@ static Token make_interp_text_token(Buffer *b) {
  */
 static Token read_interp_part(FILE *in) {
   InterpContext *ctx = &interp_stack[interp_depth - 1];
+  int start_line = line_no;
   Buffer b;
   buf_init(&b);
 
@@ -717,7 +746,7 @@ static Token read_interp_part(FILE *in) {
         for (int i = 0; i < quotes; i++) {
           unget_char('"');
         }
-        return make_interp_text_token(&b);
+        return make_interp_text_token(&b, start_line);
       }
 
       free(b.data);
@@ -762,6 +791,7 @@ static Token read_interp_part(FILE *in) {
       }
 
       if (n != '{' && !is_id_start(n)) {
+        unget_char(n);
         free(b.data);
         lex_error("'$' in an interpolated string must be followed by a name, '{' or '$'");
       }
@@ -770,7 +800,7 @@ static Token read_interp_part(FILE *in) {
       {
         unget_char(n);
         unget_char('$');
-        return make_interp_text_token(&b);
+        return make_interp_text_token(&b, start_line);
       }
 
       free(b.data);
@@ -881,6 +911,7 @@ static void expect_end_of_line(FILE *in) {
         skip_block_comment(in);
         continue;
       }
+      unget_char(n);
     }
     if (c != '\n' && c != EOF)  // non-whitespace error
     {
@@ -1209,11 +1240,12 @@ static Token scan_token(FILE *input, EOLRule rule) {
       if (paren_depth > 0) {
         paren_depth--;
       }
+      Token rpar = make_token(TOKEN_RPAR);
       if (cont_close_only) {
         cont_close_only = 0;
         expect_end_of_line(input);
       }
-      return make_token(TOKEN_RPAR);
+      return rpar;
     case ',':
       return make_token(TOKEN_COMMA);
     case ':':

@@ -194,3 +194,16 @@ TEST(EolRules, CrLfLineEnd) {
     EXPECT_EQ(types_rules("a\r\nb", "ORO"), (V{ID, EOL, ID}));
     EXPECT_EQ(types_rules("a\r\n  b\r\n", "OROOROO"), (V{ID, EOL, IND, ID, EOL, DED, END}));
 }
+
+TEST(Brackets, ClosingBracketLineNumberWithMultiLineBlockComment)
+{
+    auto tokens = lex("f(a,\n) /*\nline3\n*/\n");
+    ASSERT_GE(tokens.size(), 5u);
+    EXPECT_EQ(tokens[4].type, TOKEN_RPAR);
+    EXPECT_EQ(tokens[4].line, 2);
+
+    auto indented = lex("a\n  f(x,\n  ) /*\n  line4\n  */\n  b");
+    ASSERT_GE(indented.size(), 7u);
+    EXPECT_EQ(indented[6].type, TOKEN_RPAR);
+    EXPECT_EQ(indented[6].line, 3);
+}
