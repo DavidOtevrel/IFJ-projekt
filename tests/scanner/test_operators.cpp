@@ -61,3 +61,7 @@ TEST(Operators, PushedBackNewlineKeepsLineNumbers) {
     EXPECT_EQ(tokens[1].type, TOKEN_GE);
     EXPECT_EQ(tokens[1].line, 2);
 }
+
+TEST(Operators, StandaloneExclamationIsNot) {
+  EXPECT_EQ(types("!a"), (std::vector<TokenType>{TOKEN_NOT, TOKEN_IDENTIFIER, TOKEN_EOF}));
+}

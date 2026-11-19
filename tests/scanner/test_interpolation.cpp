@@ -114,6 +114,12 @@ TEST(Interpolation, MultiLineInterpolated) {
     expect_tokens("s\"\"\"l1\n$x\nl3\"\"\"",    {BEGIN, TEXT("l1\n"), VAR("x"), TEXT("\nl3"), END});
 }
 
+TEST(Interpolation, MultiLineExtraQuotes) {
+    expect_tokens(R"STR(s"""a"""")STR",  {BEGIN, TEXT("a\""), END});
+    expect_tokens(R"STR(s"""""""")STR",  {BEGIN, TEXT("\"\""), END});
+    expect_tokens(R"STR(s"""a""" + b)STR", {BEGIN, TEXT("a"), END, TOKEN_PLUS, ID("b")});
+}
+
 TEST(Interpolation, NotInterpolated) {
     expect_tokens(R"(xs"a")",  {ID("xs"), STR("a")});
     expect_tokens(R"(s1"a")",  {ID("s1"), STR("a")});
@@ -197,4 +203,38 @@ TEST(Interpolation, LineNumbersMultiLine) {
     EXPECT_EQ(tokens[5].line, 4);
     EXPECT_EQ(tokens[6].type, TOKEN_IDENTIFIER);
     EXPECT_EQ(tokens[6].line, 5);
+}
+
+TEST(Interpolation, MultiLineInterpTextKeepsStartLine)
+{
+    auto tokens1 = lex("s\"\"\"line1\nline2\"\"\"");
+    ASSERT_GE(tokens1.size(), 3u);
+    EXPECT_EQ(tokens1[1].type, TOKEN_INTERP_TEXT);
+    EXPECT_EQ(tokens1[1].line, 1);
+
+    auto tokens2 = lex("s\"\"\"line1\nline2\n$x\"\"\"");
+    ASSERT_GE(tokens2.size(), 4u);
+    EXPECT_EQ(tokens2[1].type, TOKEN_INTERP_TEXT);
+    EXPECT_EQ(tokens2[1].line, 1);
+    EXPECT_EQ(tokens2[2].type, TOKEN_INTERP_VAR);
+    EXPECT_EQ(tokens2[2].line, 3);
+}
+
+TEST(Interpolation, InvalidDollarBeforeNewlineReportsCorrectLine)
+{
+    EXPECT_EXIT(lex("s\"\"\"$\n\"\"\""), ::testing::ExitedWithCode(ERR_LEXICAL), "line 1");
+}
+
+TEST(Interpolation, KeywordAsInterpolatedVarError) {
+    EXPECT_LEX_ERROR(R"(s"$if")",         ERR_LEXICAL);
+    EXPECT_LEX_ERROR(R"(s"$val")",        ERR_LEXICAL);
+    EXPECT_LEX_ERROR(R"(s"$def")",        ERR_LEXICAL);
+    EXPECT_LEX_ERROR(R"(s"$true")",       ERR_LEXICAL);
+    EXPECT_LEX_ERROR(R"(s"$Int")",        ERR_LEXICAL);
+    EXPECT_LEX_ERROR(R"STR(s"""$while""")STR", ERR_LEXICAL);
+
+    // names that only start with a keyword (or differ in case) are normal variables
+    expect_tokens(R"(s"$ifx")",     {BEGIN, VAR("ifx"), END});
+    expect_tokens(R"(s"$If")",      {BEGIN, VAR("If"), END});
+    expect_tokens(R"(s"$Boolean1")", {BEGIN, VAR("Boolean1"), END});
 }
