@@ -180,10 +180,12 @@ struct StmtNode {
       char* name;
       DataType type;  // declared type, TYPE_UNKNOWN if not written
       ExprNode* init;
+      Symbol* sym;  // symbol of the variable, set by semantic analysis (not owned)
     } stmt_var_def;
     struct {
       char* name;
       ExprNode* value;
+      Symbol* sym;  // symbol of the assigned variable, set by semantic analysis (not owned)
     } stmt_assign;
     struct {
       ExprNode* expr;
@@ -210,6 +212,7 @@ struct StmtNode {
       ExprNode* step;     // "by", NULL if missing
       ExprNode** guards;  // array of guards "if condition", NULL if there are none
       int guard_count;    // number of guards
+      Symbol* sym;        // symbol of the control variable, set by semantic analysis (not owned)
       Block* body;
     } stmt_for;
   } data;
@@ -222,14 +225,16 @@ typedef struct FuncDef {
   char* name;
   int line;      // line in the source code for error messages
   bool is_main;  // function annotated with @main
+  Symbol* sym;   // symbol of the function (also of an extension method), set by semantic
+                 // analysis (not owned)
 
   // EXTKW
   bool has_receiver;  // true for an extension method
-  Param receiver;     // receiver, valid only if has_receiver is true
+  Param receiver;     // receiver (own copy), valid only if has_receiver is true
 
   // PARAMLISTS
-  ParamList* param_lists;   // array of "()" - parameter lists
-  size_t param_list_count;  // 0 = no list (def x: Int = ...), 1 = regular function
+  ParamList* param_lists;  // array of "()" - parameter lists
+  int param_list_count;    // 0 = no list (def x: Int = ...), 1 = regular function
 
   DataType return_type;  // declared type, TYPE_UNKNOWN if not written
   Block* body;           // a one-line body is a block with one statement
@@ -499,7 +504,8 @@ ErrorCode ast_block_create(Block** block);
  * @param[in] name name of the function (copied)
  * @param[in] is_main true for a function annotated with @main
  * @param[in] receiver receiver of an extension method, NULL for a regular function,
- *                     the structure is copied and its name is taken over
+ *                     the structure and its name are copied (the caller keeps the original,
+ *                     so one receiver can be used for several methods)
  * @param[in] param_lists array of parameter lists, NULL if none, taken over by the node
  * @param[in] param_list_count number of parameter lists
  * @param[in] return_type declared return type, TYPE_UNKNOWN if it is not written in the source
@@ -508,9 +514,9 @@ ErrorCode ast_block_create(Block** block);
  * @param[out] func pointer to the new node
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_func_create(const char* name, bool is_main, Param* receiver, ParamList* param_lists,
-                          size_t param_list_count, DataType return_type, Block* body, int line,
-                          FuncDef** func);
+ErrorCode ast_func_create(const char* name, bool is_main, const Param* receiver,
+                          ParamList* param_lists, int param_list_count, DataType return_type,
+                          Block* body, int line, FuncDef** func);
 
 /**
  * @brief creates an empty program
@@ -541,6 +547,16 @@ ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node);
  */
 ErrorCode ast_arglists_add(ArgList** arg_lists, int* arg_list_count, ArgList argument_list);
 
+/**
+ * @brief adds a guard expression to an array of guards of a for statement
+ *
+ * @param[in,out] guards array of guard expressions (NULL when empty)
+ * @param[in,out] guard_count number of guards in the array
+ * @param[in] guard guard expression, taken over by the array
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_guards_add(ExprNode*** guards, int* guard_count, ExprNode* guard);
+
 // Block, parameter and program addition functions
 
 /**
@@ -570,8 +586,7 @@ ErrorCode ast_paramlist_add(ParamList* param_list, const char* name, DataType ty
  * @param[in] param_list parameter list, taken over by the array
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_paramlists_add(ParamList** param_lists, size_t* param_list_count,
-                             ParamList param_list);
+ErrorCode ast_paramlists_add(ParamList** param_lists, int* param_list_count, ParamList param_list);
 
 /**
  * @brief adds a function definition to the end of a program
@@ -592,6 +607,7 @@ ErrorCode ast_program_add_func(Program* program, FuncDef* func);
 void ast_expr_destroy(ExprNode* expr_node);
 
 // Statement, block, function and program destroy functions
+// the symbols (sym) belong to the symbol table and are never freed here
 
 /**
  * @brief frees the statement including everything it owns
@@ -615,7 +631,7 @@ void ast_block_destroy(Block* block);
 void ast_paramlist_destroy(ParamList* param_list);
 
 /**
- * @brief frees the function definition including its body
+ * @brief frees the function definition including its body and its own copy of the receiver name
  *
  * @param[in] func function definition, NULL is allowed
  */
