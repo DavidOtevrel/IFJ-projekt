@@ -8,6 +8,8 @@
  * 
  * @author Anna Svačinová (xsvacia00)
  */
+#include "expression_syntactic.h"
+
 #include <stdbool.h>
 #include <stdlib.h>
 
