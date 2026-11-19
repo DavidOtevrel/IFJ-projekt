@@ -2,7 +2,6 @@
  * IFJ26
  * @file test_eol_indent.cpp
  * @brief Unit tests for Step 7: line ends, INDENT / DEDENT, brackets and EOL rules.
- * @author Johana Zatloukalova - xzatloj00
  */
 
 #include "test_helpers.h"
@@ -95,9 +94,17 @@ TEST(Brackets, ContinuationInsideBlock) {
     EXPECT_LEX_ERROR("  f(a,\n  b)", ERR_LEXICAL);
 }
 
-TEST(Brackets, ClosingBracketOnSameLevel) {
-    EXPECT_EQ(types("f(a,\n)"), (V{ID, LP, ID, CM, RP, END}));
-    EXPECT_EQ(types("f(a\n)"), (V{ID, LP, ID, RP, END}));
+TEST(Brackets, ClosingBracketOnSameLevelError) {
+    // a line with only ')' must be indented more than the logical line (IFJ26 is stricter than Scala)
+    EXPECT_LEX_ERROR("f(a,\n)", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("f(a\n)", ERR_LEXICAL);
+    EXPECT_LEX_ERROR("  f(a,\n  )", ERR_LEXICAL);
+}
+
+TEST(Brackets, ClosingBracketIndentedMore) {
+    EXPECT_EQ(types("f(a,\n  )"), (V{ID, LP, ID, CM, RP, END}));
+    EXPECT_EQ(types("f(a\n  )"), (V{ID, LP, ID, RP, END}));
+    EXPECT_EQ(types("a\n  f(x,\n    )"), (V{ID, IND, ID, LP, ID, CM, RP, DED, END}));
 }
 
 TEST(Brackets, EmptyAndCommentLinesInside) {
@@ -114,7 +121,7 @@ TEST(Brackets, TabInContinuationError) {
 }
 
 TEST(Brackets, TrailingComma) {
-    EXPECT_EQ(types("f(a, // c\n)"), (V{ID, LP, ID, CM, RP, END}));
+    EXPECT_EQ(types("f(a, // c\n  )"), (V{ID, LP, ID, CM, RP, END}));
     EXPECT_LEX_ERROR("f(a,)", ERR_SYNTAX);
     EXPECT_LEX_ERROR("f(a, )", ERR_SYNTAX);
 }
@@ -197,17 +204,13 @@ TEST(EolRules, CrLfLineEnd) {
 
 TEST(Brackets, ClosingBracketLineNumberWithMultiLineBlockComment)
 {
-    auto tokens = lex("f(a,\n) /*\nline3\n*/\n");
+    auto tokens = lex("f(a,\n  ) /*\nline3\n*/\n");
     ASSERT_GE(tokens.size(), 5u);
     EXPECT_EQ(tokens[4].type, TOKEN_RPAR);
     EXPECT_EQ(tokens[4].line, 2);
 
-    auto indented = lex("a\n  f(x,\n  ) /*\n  line4\n  */\n  b");
-    ASSERT_GE(indented.size(), 7u);
+    auto indented = lex("a\n  f(x,\n    ) /*\n  line4\n  */\n  b");
+    ASSERT_GE(indented.size(), 8u);
     EXPECT_EQ(indented[6].type, TOKEN_RPAR);
     EXPECT_EQ(indented[6].line, 3);
-}
-
-TEST(Brackets, ClosingBracketTrailingTokenErrorMessage) {
-    EXPECT_EXIT(lex("f(a,\n) + b"), ::testing::ExitedWithCode(ERR_LEXICAL), "closing bracket");
 }
