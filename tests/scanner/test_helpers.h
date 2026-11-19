@@ -115,6 +115,16 @@ inline std::vector<TestToken> lex_rules(const std::string& src,
         TestToken tt;
         tt.type = tok.type;
         tt.line = tok.line;
+        switch (tok.type) {
+            case TOKEN_INT_LITERAL:
+                tt.i = tok.value.i;
+                break;
+            case TOKEN_DOUBLE_LITERAL:
+                tt.d = tok.value.d;
+                break;
+            default:
+                break;
+        }
         if (tok.str != nullptr) {
             tt.str = tok.str;
         }
