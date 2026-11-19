@@ -207,3 +207,7 @@ TEST(Brackets, ClosingBracketLineNumberWithMultiLineBlockComment)
     EXPECT_EQ(indented[6].type, TOKEN_RPAR);
     EXPECT_EQ(indented[6].line, 3);
 }
+
+TEST(Brackets, ClosingBracketTrailingTokenErrorMessage) {
+    EXPECT_EXIT(lex("f(a,\n) + b"), ::testing::ExitedWithCode(ERR_LEXICAL), "closing bracket");
+}

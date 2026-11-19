@@ -890,8 +890,9 @@ static int skip_block_comment(FILE *in) {
  * anything else is a lexical error
  *
  * @param[in] in source file
+ * @param[in] err_msg text of the lexical error that is reported when something else follows
  */
-static void expect_end_of_line(FILE *in) {
+static void expect_end_of_line(FILE *in, const char *err_msg) {
   while (1) {
     int c = next_char(in);
     while (c == ' ' || c == '\t')  // skip spaces and tabs
@@ -915,7 +916,7 @@ static void expect_end_of_line(FILE *in) {
     }
     if (c != '\n' && c != EOF)  // non-whitespace error
     {
-      lex_error("a block comment containing a newline must be followed by the end of the line");
+      lex_error(err_msg);
     }
     unget_char(c);  // leave newline for caller
     return;
@@ -1152,7 +1153,9 @@ static Token scan_token(FILE *input, EOLRule rule) {
         if (skip_block_comment(input))  // it contains a newline -> acts as the end of a line
         {
           // nothing but whitespace may follow, the newline itself is handled above
-          expect_end_of_line(input);
+          expect_end_of_line(
+              input,
+              "a block comment containing a newline must be followed by the end of the line");
         }
         continue;
       }
@@ -1243,7 +1246,8 @@ static Token scan_token(FILE *input, EOLRule rule) {
       Token rpar = make_token(TOKEN_RPAR);
       if (cont_close_only) {
         cont_close_only = 0;
-        expect_end_of_line(input);
+        expect_end_of_line(
+            input, "a closing bracket ')' at the indentation of the line must end the line");
       }
       return rpar;
     case ',':
