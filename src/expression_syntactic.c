@@ -259,7 +259,7 @@ static void stack_clear(Stack* stack) {
   }
 }
 
-// Token to terminal class conversion function
+// Token conversion functions
 
 /**
  * @brief converts a token type to a terminal class of the precedence table
@@ -317,5 +317,55 @@ static TableTerminalClass token_to_terminal_class(TokenType type, bool prev_oper
     // $
     default:
       return TCLASS_EXPR_END;
+  }
+}
+
+/**
+ * @brief converts a token type to an AST Operator
+ *
+ * @param[in] type token type from the scanner
+ * @param[in] terminal_class terminal class of the token
+ * @param[out] op the AST Operator
+ * @return ERR_OK on success, ERR_SYNTAX if the token is not an operator
+ */
+static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_class,
+                                   Operator* op) {
+  switch (type) {
+    case TOKEN_MINUS:
+      if (terminal_class == TCLASS_NEG) {
+        *op = OP_NEG;
+      } else {
+        *op = OP_SUB;
+      }
+      return ERR_OK;
+    case TOKEN_MUL:
+      *op = OP_MUL;
+      return ERR_OK;
+    case TOKEN_DIV:
+      *op = OP_DIV;
+      return ERR_OK;
+    case TOKEN_PLUS:
+      *op = OP_ADD;
+      return ERR_OK;
+    case TOKEN_LT:
+      *op = OP_LT;
+      return ERR_OK;
+    case TOKEN_LE:
+      *op = OP_LE;
+      return ERR_OK;
+    case TOKEN_GT:
+      *op = OP_GT;
+      return ERR_OK;
+    case TOKEN_GE:
+      *op = OP_GE;
+      return ERR_OK;
+    case TOKEN_EQ:
+      *op = OP_EQ;
+      return ERR_OK;
+    case TOKEN_NEQ:
+      *op = OP_NE;
+      return ERR_OK;
+    default:
+      return ERR_SYNTAX;
   }
 }
