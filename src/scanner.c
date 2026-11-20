@@ -39,8 +39,6 @@ static int line_has_token =
 static int paren_depth = 0;   // depth of round brackets (a newline inside them is only whitespace)
 static int cont_pending = 0;  // inside brackets: continuation line measured, no token yet
 static int cont_indent = 0;   // leading spaces of that continuation line
-static int cont_close_only =
-    0;                        // ')' stands at the indent of the logical line: it must end the line
 static int cont_has_tab = 0;  // its leading whitespace contains a tab
 static int newline_since_token =
     0;  // inside brackets: a line end was passed since the last returned token
@@ -1168,10 +1166,8 @@ static Token scan_token(FILE *input, EOLRule rule) {
       if (cont_has_tab) {
         lex_error("tab character in the indentation");
       }
-      // it must be indented more than the logical line; a closing bracket may stand at the same level
-      if (cont_indent == line_indent && c == ')' && paren_depth == 1) {
-        cont_close_only = 1;  // allowed only for the outermost ')' with nothing after it
-      } else if (cont_indent <= line_indent) {
+      // it must be indented more than the logical line (also a line with only ')')
+      if (cont_indent <= line_indent) {
         lex_error(
             "a line continued inside brackets must be indented more than the start of the logical "
             "line");
@@ -1243,13 +1239,7 @@ static Token scan_token(FILE *input, EOLRule rule) {
       if (paren_depth > 0) {
         paren_depth--;
       }
-      Token rpar = make_token(TOKEN_RPAR);
-      if (cont_close_only) {
-        cont_close_only = 0;
-        expect_end_of_line(
-            input, "a closing bracket ')' at the indentation of the line must end the line");
-      }
-      return rpar;
+      return make_token(TOKEN_RPAR);
     case ',':
       return make_token(TOKEN_COMMA);
     case ':':
@@ -1479,7 +1469,6 @@ void scanner_reset(void) {
   paren_depth = 0;
   cont_pending = 0;
   cont_indent = 0;
-  cont_close_only = 0;
   cont_has_tab = 0;
   newline_since_token = 0;
   last_token = TOKEN_EOF;
