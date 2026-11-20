@@ -108,7 +108,9 @@ typedef struct {
 typedef enum {
   EOL_FORBIDDEN, /**< line end is a syntax error (exit code 2) */
   EOL_OPTIONAL,  /**< line end is skipped like whitespace (INDENT / DEDENT still follow) */
-  EOL_REQUIRED /**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
+  EOL_REQUIRED, /**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
+  EOL_EXPR /**< inside an expression: a line end after an operand or ')' is returned as TOKEN_EOL
+                (the expression ends), after anything else (e.g. an operator) it is skipped like whitespace */
 } EOLRule;
 
 /**

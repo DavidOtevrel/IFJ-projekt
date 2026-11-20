@@ -1048,6 +1048,31 @@ static int indentation_changes(TokenType *type) {
 /* TOKEN SCANNING */
 
 /**
+ * @brief Tells whether a logical line (an expression) may end after a token of this type
+ *
+ * Used by EOL_EXPR: after an operand or ')' the line end is returned, otherwise the expression continues.
+ *
+ * @param[in] t type of the last returned token
+ *
+ * @return 1 if the line may end here, 0 otherwise
+ */
+static int can_end_expression(TokenType t) {
+  switch (t) {
+    case TOKEN_IDENTIFIER:
+    case TOKEN_INT_LITERAL:
+    case TOKEN_DOUBLE_LITERAL:
+    case TOKEN_STRING_LITERAL:
+    case TOKEN_KW_TRUE:
+    case TOKEN_KW_FALSE:
+    case TOKEN_RPAR:
+    case TOKEN_INTERP_END:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/**
  * @brief Reads the next token, line ends and indentation are handled according to the EOL rule
  * 
  * @param[in] input source file
@@ -1107,12 +1132,17 @@ static Token scan_token(FILE *input, EOLRule rule) {
       }
 
       // end of a non-empty logical line
-      if (rule == EOL_FORBIDDEN)  // line end not allowed here
+      EOLRule eff = rule;  // EOL_EXPR behaves as EOL_REQUIRED or EOL_OPTIONAL by the last token
+      if (rule == EOL_EXPR) {
+        eff = can_end_expression(last_token) ? EOL_REQUIRED : EOL_OPTIONAL;
+      }
+
+      if (eff == EOL_FORBIDDEN)  // line end not allowed here
       {
         syntax_error("end of line is not allowed here");
       }
 
-      if (rule == EOL_REQUIRED)  // line end required, return it
+      if (eff == EOL_REQUIRED)  // line end required, return it
       {
         Token eol = make_token(TOKEN_EOL);
         eol.line = virtual_end ? line_no : line_no - 1;  // a real newline has already been counted
@@ -1372,6 +1402,10 @@ static Token read_token(FILE *input, EOLRule rule) {
  * @param[in] rule rule of the current get_token() / peek_token() call
  */
 static void check_peek_rule(EOLRule rule) {
+  // a line end peeked with EOL_EXPR is the same token as one read with EOL_REQUIRED
+  if (rule == EOL_REQUIRED && peeked_rule == EOL_EXPR && peeked_token.type == TOKEN_EOL) {
+    return;
+  }
   if (rule != peeked_rule) {
     internal_error_msg(
         "get_token()/peek_token() called with a different EOL rule than the pending peek_token()");
