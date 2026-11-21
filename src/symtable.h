@@ -256,7 +256,7 @@ ErrorCode symtable_func_add_param_list(Symbol* func_symbol);
  * @param[in,out] func_symbol symbol of the function (SYM_FUNC)
  * @param[in] name parameter name (copied)
  * @param[in] type parameter type
- * @return ERR_OK on success, ERR_REDEF if param already exists in any list, ERR_INTERNAL on alloc failure
+ * @return ERR_OK on success, ERR_REDEF if param collides with any other param across lists or ext receiver, ERR_INTERNAL on alloc failure
  */
 ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type);
 
@@ -271,7 +271,7 @@ ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataTyp
  * @param[in] name method name
  * @param[in] return_type return type (UNKNOWN if implicit)
  * @param[out] out_symbol new function symbol with is_extension set
- * @return ERR_OK on success, ERR_REDEF if pair already exists, ERR_INTERNAL on alloc failure
+ * @return ERR_OK on success, ERR_TYPE on unsupproted recv_type, ERR_REDEF if (recv_type, name) pair already exists, or ERR_INTERNAL
  */
 ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv_type,
                            const char* name, DataType return_type, Symbol** out_symbol);
@@ -283,9 +283,9 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
  * @param[in] recv_type type of the receiver expression
  * @param[in] name method name
  * @param[out] out_symbol symbol of found method
- * @return ERR_OK on success, ERR_UNDEF if not found
+ * @return ERR_OK on success, ERR_TYPE on unsupported recv_type, ERR_UNDEF if not found, or ERR_INTERNAL
  */
-ErrorCode symtable_find_ext(const SymTable* t, DataType recv_type, const char* name,
+ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const char* name,
                             Symbol** out_symbol);
 
 /* ==== Tools ==== */
