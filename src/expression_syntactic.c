@@ -401,14 +401,25 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
  * @return ERR_OK on success, ERR_SYNTAX if no rule matches, ERR_INTERNAL on missing handle or alloc failure
  */
 static ErrorCode reduce(Stack* stack) {
-  int elem_count = 0;  // pocet prvku nad prvkem handle
+  StackElem reduce_elems[2];  // pro otoceni poradi
+  int elem_count = 0;         // pocet prvku nad prvkem handle
   StackElem* elem = stack->top;
   while (elem != NULL && elem->kind != ELEM_HANDLE) {
+    if (elem_count < 2) {
+      reduce_elems[elem_count] = *elem;
+    }
     elem_count++;
     elem = elem->next;
   }
   if (elem == NULL) {
     return ERR_INTERNAL;
+  }
+
+  // otoceni poradi prvku (ze zasobniku jsou opacne)
+  if (elem_count == 2) {
+    StackElem temp = reduce_elems[0];
+    reduce_elems[0] = reduce_elems[1];
+    reduce_elems[1] = temp;
   }
 
   ExprNode* new_expr_node = NULL;  // pro novy uzel
@@ -433,6 +444,25 @@ static ErrorCode reduce(Stack* stack) {
           ast_expr_create_string(stack->top->data.elem_terminal.token.str,
                                  stack->top->data.elem_terminal.token.line, &new_expr_node);
     }
+  } else if (elem_count == 2 && reduce_elems[0].kind == ELEM_TERMINAL &&
+             reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_NEG &&
+             reduce_elems[1].kind == ELEM_EXPR_NODE) {  // 1: E -> -E
+
+    Operator op_neg;
+    error_code =
+        token_to_operator(reduce_elems[0].data.elem_terminal.token.type, TCLASS_NEG, &op_neg);
+    if (error_code == ERR_OK) {
+      error_code =
+          ast_expr_create_unary(op_neg, reduce_elems[1].data.elem_expr_node.expr_node,
+                                reduce_elems[0].data.elem_terminal.token.line, &new_expr_node);
+    }
+  } else if (elem_count == 2 && reduce_elems[0].kind == ELEM_TERMINAL &&
+             reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_LPAREN &&
+             reduce_elems[1].kind == ELEM_TERMINAL &&
+             reduce_elems[1].data.elem_terminal.terminal_class == TCLASS_RPAREN) {  //  13: E -> ()
+
+    error_code =
+        ast_expr_create_unit(reduce_elems[0].data.elem_terminal.token.line, &new_expr_node);
   }
 
   if (error_code != ERR_OK) {
