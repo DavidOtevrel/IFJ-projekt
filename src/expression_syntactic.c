@@ -401,11 +401,11 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
  * @return ERR_OK on success, ERR_SYNTAX if no rule matches, ERR_INTERNAL on missing handle or alloc failure
  */
 static ErrorCode reduce(Stack* stack) {
-  StackElem reduce_elems[2];  // pro otoceni poradi
+  StackElem reduce_elems[3];  // pro otoceni poradi
   int elem_count = 0;         // pocet prvku nad prvkem handle
   StackElem* elem = stack->top;
   while (elem != NULL && elem->kind != ELEM_HANDLE) {
-    if (elem_count < 2) {
+    if (elem_count < 3) {
       reduce_elems[elem_count] = *elem;
     }
     elem_count++;
@@ -414,12 +414,19 @@ static ErrorCode reduce(Stack* stack) {
   if (elem == NULL) {
     return ERR_INTERNAL;
   }
+  if (elem_count > 3) {  // nad prvkem handle vice nez 3 prvky
+    return ERR_SYNTAX;
+  }
 
   // otoceni poradi prvku (ze zasobniku jsou opacne)
   if (elem_count == 2) {
     StackElem temp = reduce_elems[0];
     reduce_elems[0] = reduce_elems[1];
     reduce_elems[1] = temp;
+  } else if (elem_count == 3) {
+    StackElem temp = reduce_elems[0];
+    reduce_elems[0] = reduce_elems[2];
+    reduce_elems[2] = temp;
   }
 
   ExprNode* new_expr_node = NULL;  // pro novy uzel
@@ -463,6 +470,27 @@ static ErrorCode reduce(Stack* stack) {
 
     error_code =
         ast_expr_create_unit(reduce_elems[0].data.elem_terminal.token.line, &new_expr_node);
+  } else if (elem_count == 3 && reduce_elems[0].kind == ELEM_EXPR_NODE &&
+             reduce_elems[1].kind == ELEM_TERMINAL &&
+             reduce_elems[1].data.elem_terminal.terminal_class != TCLASS_NEG &&
+             reduce_elems[2].kind == ELEM_EXPR_NODE) {  // 2-11: E -> E binary_op E
+
+    Operator binary_op;
+    error_code = token_to_operator(reduce_elems[1].data.elem_terminal.token.type,
+                                   reduce_elems[1].data.elem_terminal.terminal_class, &binary_op);
+    if (error_code == ERR_OK) {
+      error_code =
+          ast_expr_create_binary(binary_op, reduce_elems[0].data.elem_expr_node.expr_node,
+                                 reduce_elems[2].data.elem_expr_node.expr_node,
+                                 reduce_elems[1].data.elem_terminal.token.line, &new_expr_node);
+    }
+  } else if (elem_count == 3 && reduce_elems[0].kind == ELEM_TERMINAL &&
+             reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_LPAREN &&
+             reduce_elems[1].kind == ELEM_EXPR_NODE && reduce_elems[2].kind == ELEM_TERMINAL &&
+             reduce_elems[2].data.elem_terminal.terminal_class == TCLASS_RPAREN) {  // 12: E -> (E)
+
+    new_expr_node = reduce_elems[1].data.elem_expr_node.expr_node;
+    error_code = ERR_OK;
   }
 
   if (error_code != ERR_OK) {
