@@ -369,3 +369,89 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
       return ERR_SYNTAX;
   }
 }
+
+// Reduction function
+
+// 1 prvek
+// 14: E -> i
+
+// 2 prvky
+// 1:  E -> -E
+// 13: E -> ()
+
+// 3 prvky
+// 2:  E -> E * E
+// 3:  E -> E / E
+// 4:  E -> E + E
+// 5:  E -> E - E
+// 6:  E -> E < E
+// 7:  E -> E <= E
+// 8:  E -> E > E
+// 9:  E -> E >= E
+// 10: E -> E == E
+// 11: E -> E != E
+// 12: E -> (E)
+
+/**
+ * @brief reduces elements above the topmost handle element into one expression node element
+ *
+ * on any error the caller cleans up the stack
+ *
+ * @param[in,out] stack stack to modify
+ * @return ERR_OK on success, ERR_SYNTAX if no rule matches, ERR_INTERNAL on missing handle or alloc failure
+ */
+static ErrorCode reduce(Stack* stack) {
+  int elem_count = 0;  // pocet prvku nad prvkem handle
+  StackElem* elem = stack->top;
+  while (elem != NULL && elem->kind != ELEM_HANDLE) {
+    elem_count++;
+    elem = elem->next;
+  }
+  if (elem == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  ExprNode* new_expr_node = NULL;  // pro novy uzel
+  ErrorCode error_code = ERR_SYNTAX;
+
+  if (elem_count == 1 && stack->top->kind == ELEM_TERMINAL &&
+      stack->top->data.elem_terminal.terminal_class == TCLASS_ID) {  // 14: E -> i
+
+    if (stack->top->data.elem_terminal.token.type == TOKEN_IDENTIFIER) {
+      error_code =
+          ast_expr_create_variable(stack->top->data.elem_terminal.token.str,
+                                   stack->top->data.elem_terminal.token.line, &new_expr_node);
+    } else if (stack->top->data.elem_terminal.token.type == TOKEN_INT_LITERAL) {
+      error_code = ast_expr_create_int(stack->top->data.elem_terminal.token.value.i,
+                                       stack->top->data.elem_terminal.token.line, &new_expr_node);
+    } else if (stack->top->data.elem_terminal.token.type == TOKEN_DOUBLE_LITERAL) {
+      error_code =
+          ast_expr_create_double(stack->top->data.elem_terminal.token.value.d,
+                                 stack->top->data.elem_terminal.token.line, &new_expr_node);
+    } else if (stack->top->data.elem_terminal.token.type == TOKEN_STRING_LITERAL) {
+      error_code =
+          ast_expr_create_string(stack->top->data.elem_terminal.token.str,
+                                 stack->top->data.elem_terminal.token.line, &new_expr_node);
+    }
+  }
+
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  for (int i = 0; i <= elem_count; i++) {  // redukovane prvky i prvek handle
+    stack_pop(stack);
+  }
+
+  StackElem new_elem;
+  new_elem.kind = ELEM_EXPR_NODE;
+  new_elem.next = NULL;
+  new_elem.data.elem_expr_node.expr_node = new_expr_node;
+
+  error_code = stack_push(stack, new_elem);
+  if (error_code != ERR_OK) {
+    ast_expr_destroy(new_expr_node);
+    return error_code;
+  }
+  return ERR_OK;
+}
