@@ -115,11 +115,14 @@ static void lex_error(const char *msg) {
   exit(ERR_LEXICAL);
 }
 
-/** @brief Prints a syntax error to stderr and exits with ERR_SYNTAX (2)  */
-static void syntax_error(const char *msg) {
-  fprintf(stderr, "Syntax error on line %d: %s\n", line_no, msg);
+/** @brief Prints a syntax error on the given line to stderr and exits with ERR_SYNTAX (2) */
+static void syntax_error_at(int line, const char *msg) {
+  fprintf(stderr, "Syntax error on line %d: %s\n", line, msg);
   exit(ERR_SYNTAX);
 }
+
+/** @brief Prints a syntax error on the current line to stderr and exits with ERR_SYNTAX (2)  */
+static void syntax_error(const char *msg) { syntax_error_at(line_no, msg); }
 
 /** @brief Prints an internal error (not caused by the input program) to stderr and exits with ERR_INTERNAL (99). */
 static void internal_error_msg(const char *msg) {
@@ -1048,6 +1051,34 @@ static int indentation_changes(TokenType *type) {
 /* TOKEN SCANNING */
 
 /**
+ * @brief Tells whether a logical line (an expression) may end after a token of this type
+ *
+ * Used by EOL_EXPR: after an operand or ')' the line end is returned,
+ * after anything else (e.g. an operator) the expression is unfinished and cannot continue
+ * on the next line (syntax error).
+ *
+ * @param[in] t type of the last returned token
+ *
+ * @return 1 if the line may end here, 0 otherwise
+ */
+static int can_end_expression(TokenType t) {
+  switch (t) {
+    case TOKEN_IDENTIFIER:
+    case TOKEN_INT_LITERAL:
+    case TOKEN_DOUBLE_LITERAL:
+    case TOKEN_STRING_LITERAL:
+    case TOKEN_KW_TRUE:
+    case TOKEN_KW_FALSE:
+    case TOKEN_RPAR:
+    case TOKEN_INTERP_END:
+    case TOKEN_KW_RETURN:  // a bare 'return' returns () (spec 2.3), so the line may end after it
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/**
  * @brief Reads the next token, line ends and indentation are handled according to the EOL rule
  * 
  * @param[in] input source file
@@ -1107,15 +1138,25 @@ static Token scan_token(FILE *input, EOLRule rule) {
       }
 
       // end of a non-empty logical line
-      if (rule == EOL_FORBIDDEN)  // line end not allowed here
-      {
-        syntax_error("end of line is not allowed here");
+      int eol_line =
+          virtual_end ? line_no : line_no - 1;  // a real newline has already been counted
+      EOLRule eff = rule;  // how this line end is treated (EOL_EXPR decides by the last token)
+      if (rule == EOL_EXPR) {
+        if (!can_end_expression(last_token)) {
+          syntax_error_at(eol_line, "an unfinished expression cannot continue on the next line");
+        }
+        eff = EOL_REQUIRED;  // only the line end is returned, other tokens pass (see read_token())
       }
 
-      if (rule == EOL_REQUIRED)  // line end required, return it
+      if (eff == EOL_FORBIDDEN)  // line end not allowed here
+      {
+        syntax_error_at(eol_line, "end of line is not allowed here");
+      }
+
+      if (eff == EOL_REQUIRED)  // line end required, return it
       {
         Token eol = make_token(TOKEN_EOL);
-        eol.line = virtual_end ? line_no : line_no - 1;  // a real newline has already been counted
+        eol.line = eol_line;
         return eol;
       }
       continue;  // EOL_OPTIONAL: skipped like whitespace
@@ -1350,7 +1391,7 @@ static Token read_token(FILE *input, EOLRule rule) {
   if (rule == EOL_REQUIRED && t.type != TOKEN_EOL)  // the parser demanded a line end
   {
     free_token(&t);
-    syntax_error("end of line expected");
+    syntax_error_at(t.line, "end of line expected");  // t.line is still valid after free_token()
   }
 
   // remember the last token
@@ -1364,18 +1405,35 @@ static Token read_token(FILE *input, EOLRule rule) {
 }
 
 /**
- * @brief Checks that a call that returns an already peeked token uses the same rule as the peek
+ * @brief Checks that get_token() / peek_token() uses a rule compatible with the pending peek
  *
- * A different rule is a bug of the caller (not of the input program), so it ends with ERR_INTERNAL (99)
- * instead of an assertion that would abort the compiler and disappear with NDEBUG.
+ * The rule must match the peek, otherwise it is a caller bug (ERR_INTERNAL, 99).
+ * Exception, a token peeked with EOL_EXPR:
+ * - TOKEN_EOL may be read with EOL_REQUIRED,
+ * - any other token may be read with any rule except EOL_REQUIRED (syntax error, exit code 2).
  *
- * @param[in] rule rule of the current get_token() / peek_token() call
+ * @param[in] rule rule of the current call
  */
 static void check_peek_rule(EOLRule rule) {
-  if (rule != peeked_rule) {
-    internal_error_msg(
-        "get_token()/peek_token() called with a different EOL rule than the pending peek_token()");
+  if (rule == peeked_rule) {
+    return;
   }
+
+  if (peeked_rule == EOL_EXPR) {
+    if (peeked_token.type == TOKEN_EOL) {
+      if (rule == EOL_REQUIRED) {
+        return;
+      }
+    } else {
+      if (rule == EOL_REQUIRED) {
+        syntax_error_at(peeked_token.line, "end of line expected");
+      }
+      return;
+    }
+  }
+
+  internal_error_msg(
+      "get_token()/peek_token() called with a different EOL rule than the pending peek_token()");
 }
 
 /** @brief Returns a copy of the string in newly allocated memory */
@@ -1404,7 +1462,7 @@ Token get_token(FILE *input, EOLRule rule) {
   if (has_peeked)  // the token was already read by peek_token()
   {
     check_peek_rule(
-        rule);  // the line end was handled when the token was read, so the rule must be the same
+        rule);  // the line end was handled when the token was read, so the rule must be compatible
     has_peeked = 0;
     return peeked_token;  // the caller takes over its string
   }
