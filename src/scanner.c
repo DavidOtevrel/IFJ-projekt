@@ -1138,7 +1138,8 @@ static Token scan_token(FILE *input, EOLRule rule) {
       }
 
       // end of a non-empty logical line
-      int eol_line = virtual_end ? line_no : line_no - 1;  // a real newline has already been counted
+      int eol_line =
+          virtual_end ? line_no : line_no - 1;  // a real newline has already been counted
       EOLRule eff = rule;  // how this line end is treated (EOL_EXPR decides by the last token)
       if (rule == EOL_EXPR) {
         if (!can_end_expression(last_token)) {
@@ -1390,7 +1391,7 @@ static Token read_token(FILE *input, EOLRule rule) {
   if (rule == EOL_REQUIRED && t.type != TOKEN_EOL)  // the parser demanded a line end
   {
     free_token(&t);
-    syntax_error("end of line expected");
+    syntax_error_at(t.line, "end of line expected");  // t.line is still valid after free_token()
   }
 
   // remember the last token
@@ -1425,7 +1426,7 @@ static void check_peek_rule(EOLRule rule) {
       }
     } else {
       if (rule == EOL_REQUIRED) {
-        syntax_error("end of line expected");
+        syntax_error_at(peeked_token.line, "end of line expected");
       }
       return;
     }

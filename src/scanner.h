@@ -109,7 +109,7 @@ typedef enum {
   EOL_FORBIDDEN, /**< line end is a syntax error (exit code 2) */
   EOL_OPTIONAL,  /**< line end is skipped like whitespace (INDENT / DEDENT still follow) */
   EOL_REQUIRED, /**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
-  EOL_EXPR /**< inside an expression (e.g. after '1 + 2'): other tokens are returned as usual,
+  EOL_EXPR      /**< inside an expression (e.g. after '1 + 2'): other tokens are returned as usual,
                 a line end is returned as TOKEN_EOL after an operand, ')' or a bare 'return',
                 after anything else (e.g. an operator) it is a syntax error (exit code 2) */
 } EOLRule;
