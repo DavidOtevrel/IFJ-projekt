@@ -211,7 +211,8 @@ void symtable_destroy(SymTable* table) {
 
   while (table->current_table != NULL) {
     ScopeTable* deleted_table = table->current_table;
-    table->current_table = table->current_table->prev;
+    table->current_table =
+        deleted_table->saved_scope ? deleted_table->saved_scope : deleted_table->prev;
     scopetable_destroy(deleted_table);
   }
 
@@ -708,10 +709,9 @@ static const char* ext_receiver_type_str(DataType type) {
       return "double";
     case TYPE_STRING:
       return "string";
-    case TYPE_UNIT:
-      return "unit";
     case TYPE_BOOLEAN:
       return "boolean";
+    case TYPE_UNIT:
     case TYPE_UNKNOWN:
     case TYPE_ANY:
     default:
@@ -741,7 +741,8 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
                            const char* name, DataType return_type, Symbol** out_symbol) {
   if (out_symbol) *out_symbol = NULL;
   if (!table || !recv_name || !name) return ERR_INTERNAL;
-  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  //unsupported types
+  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_UNIT || recv_type == TYPE_ANY)
+    return ERR_TYPE;  //unsupported types
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);
@@ -777,7 +778,8 @@ ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const cha
                             Symbol** out_symbol) {
   if (out_symbol) *out_symbol = NULL;
   if (!table || !name) return ERR_INTERNAL;
-  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  // unsupported types
+  if (recv_type == TYPE_UNIT || recv_type == TYPE_ANY) return ERR_TYPE;  // unsupported types
+  if (recv_type == TYPE_UNKNOWN) return ERR_UNDEF;                       // type not yet resolved
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);

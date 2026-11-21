@@ -961,7 +961,6 @@ TEST_F(SymTableTest, AddExtAllowsSameMethodNameAcrossAllValidReceiverTypes) {
   Symbol* ext_double = nullptr;
   Symbol* ext_string = nullptr;
   Symbol* ext_bool = nullptr;
-  Symbol* ext_unit = nullptr;
 
   ASSERT_EQ(symtable_add_ext(table, "i", TYPE_INT, "describe", TYPE_STRING, &ext_int), ERR_OK);
   ASSERT_EQ(symtable_add_ext(table, "d", TYPE_DOUBLE, "describe", TYPE_STRING, &ext_double),
@@ -969,7 +968,6 @@ TEST_F(SymTableTest, AddExtAllowsSameMethodNameAcrossAllValidReceiverTypes) {
   ASSERT_EQ(symtable_add_ext(table, "s", TYPE_STRING, "describe", TYPE_STRING, &ext_string),
             ERR_OK);
   ASSERT_EQ(symtable_add_ext(table, "b", TYPE_BOOLEAN, "describe", TYPE_STRING, &ext_bool), ERR_OK);
-  ASSERT_EQ(symtable_add_ext(table, "u", TYPE_UNIT, "describe", TYPE_STRING, &ext_unit), ERR_OK);
 
   Symbol* found = nullptr;
   ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "describe", &found), ERR_OK);
@@ -991,11 +989,6 @@ TEST_F(SymTableTest, AddExtAllowsSameMethodNameAcrossAllValidReceiverTypes) {
   EXPECT_EQ(found, ext_bool);
   EXPECT_STREQ(found->name, "__ext$boolean_describe");
   EXPECT_STREQ(found->data.func.receiver.name, "b");
-
-  ASSERT_EQ(symtable_find_ext(table, TYPE_UNIT, "describe", &found), ERR_OK);
-  EXPECT_EQ(found, ext_unit);
-  EXPECT_STREQ(found->name, "__ext$unit_describe");
-  EXPECT_STREQ(found->data.func.receiver.name, "u");
 
   EXPECT_STRNE(ext_int->data.func.label, ext_double->data.func.label);
   EXPECT_STRNE(ext_int->data.func.label, ext_string->data.func.label);
@@ -1326,7 +1319,7 @@ TEST_F(SymTableTest, ExtRejectsInvalidArgumentsUnsupportedReceiverTypesAndMissin
   EXPECT_EQ(symtable_add_ext(table, "v", TYPE_UNKNOWN, "m", TYPE_INT, &sym), ERR_TYPE);
   EXPECT_EQ(symtable_add_ext(table, "v", TYPE_ANY, "m", TYPE_INT, &sym), ERR_TYPE);
 
-  EXPECT_EQ(symtable_find_ext(table, TYPE_UNKNOWN, "m", &sym), ERR_TYPE);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_UNKNOWN, "m", &sym), ERR_UNDEF);
   EXPECT_EQ(symtable_find_ext(table, TYPE_ANY, "m", &sym), ERR_TYPE);
 
   // Existing method on TYPE_INT must not match TYPE_STRING
