@@ -11,14 +11,16 @@
 #include <stddef.h>
 #include <string.h>
 
-static ErrorCode validate_main_signature(const FuncDef* func_node, bool* main_found) {
-  if (!func_node || !main_found) return ERR_INTERNAL;
-
-  // there must exactly only one @main
-  if (*main_found == true)
-    return ERR_REDEF;
-  else
-    *main_found = true;
+/**
+ * @brief validates if the @main function signature follows spec
+ * @param[in] func_node ast node of @main
+ * @return  ERR_OK if @main is semantically correct,
+ *          ERR_ARGS if @main has any parameters or is an ext method,
+ *          ERR_TYPE if @main explicitly returns non-Unit,
+ *          ERR_INTERNAL if passed func_node is not @main
+ */
+static ErrorCode validate_main_signature(const FuncDef* func_node) {
+  if (!func_node || !func_node->is_main) return ERR_INTERNAL;
 
   // @main cannot be an extension method
   if (func_node->has_receiver) return ERR_ARGS;
@@ -35,6 +37,17 @@ static ErrorCode validate_main_signature(const FuncDef* func_node, bool* main_fo
   return ERR_OK;
 }
 
+/**
+ * @brief validates all functions signature ast nodes, inserts them and their parameters to symtable
+ * @param[in] program program, containing list of all function definition ast nodes
+ * @param[in] table symbol table
+ * @return  ERR_OK if all signatures are valid and get inserted
+ *          ERR_REDEF on function/param/ext method redefintion, multiple @mains
+ *          ERR_UNDEF if no @main found
+ *          ERR_TYPE on explicit non-Unit @main return type, unsupported ext method receiver type
+ *          ERR_ARGS if @main has any parameters or is an ext method
+ *          ERR_INTERNAL on alloc failure, invalid args (including badly constructed AST)
+ */
 static ErrorCode pass_register_functions(Program* program, SymTable* table) {
   if (!program || !table) return ERR_INTERNAL;
   bool main_found = false;
@@ -44,26 +57,31 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
     if (!func_node || !func_node->name) {
       return ERR_INTERNAL;
     }
+    ErrorCode err;
+
+    // validate @main
+    if (func_node->is_main) {
+      if (main_found) return ERR_REDEF;  // there must exactly one @main
+      main_found = true;
+
+      err = validate_main_signature(func_node);
+      if (err != ERR_OK) return err;
+    }
 
     // insert to symtable (either extension method, or normal function)
     Symbol* func_sym = NULL;
-    ErrorCode err;
     if (func_node->has_receiver) {
       err = symtable_add_ext(table, func_node->receiver.name, func_node->receiver.type,
-                             func_node->name, func_node->return_type, &func_sym);
+                             func_node->name, func_node->return_type,
+                             &func_sym);  // internally checks redef or unsupported recv type
     } else {
       err = symtable_insert_func(table, func_node->name, func_node->return_type, func_node->is_main,
-                                 &func_sym);
+                                 &func_sym);  // internally checks redef
     }
     if (err != ERR_OK) return err;
 
     // link returned symbol to AST node
     func_node->sym = func_sym;
-
-    if (func_node->is_main) {
-      err = validate_main_signature(func_node, &main_found);
-      if (err != ERR_OK) return err;
-    }
 
     // add every paramlist and param to function's symtable entry
     for (int l = 0; l < func_node->param_list_count; l++) {
@@ -73,7 +91,8 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
       const ParamList* list = &func_node->param_lists[l];
       for (size_t p = 0; p < list->param_count; p++) {
         const Param* param = &list->params[p];
-        err = symtable_func_add_param(func_sym, param->name, param->type);
+        err =
+            symtable_func_add_param(func_sym, param->name, param->type);  // internally checks redef
         if (err != ERR_OK) return err;
       }
     }
@@ -88,7 +107,7 @@ ErrorCode statement_semantic(Program* program, SymTable** out_symtable) {
   *out_symtable = NULL;
 
   SymTable* symtable = NULL;
-  ErrorCode err = symtable_create(&symtable);
+  ErrorCode err = symtable_create(&symtable);  // starts at global scope with builtins inserted
   if (err != ERR_OK) return err;
 
   // AST pass 1: validate and collect function and ext method signatures, validate @main
