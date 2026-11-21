@@ -866,6 +866,501 @@ TEST_F(SymTableTest, NestedEnterFuncUsesGlobalParentAndRestoresCallerStateOnLeav
   EXPECT_EQ(symtable_current_func(table), nullptr);
 }
 
+/* ======== extensions methods (EXTKW) ======== */
+TEST_F(SymTableTest, AddExtReturnsInitializedExtensionSymbol) {
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "twice", TYPE_INT, &inserted), ERR_OK);
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_EQ(inserted->kind, SYM_FUNC);
+  ASSERT_NE(inserted->name, nullptr);
+  EXPECT_STREQ(inserted->name, "__ext$int_twice");
+
+  EXPECT_TRUE(inserted->data.func.is_extension);
+  ASSERT_NE(inserted->data.func.receiver.name, nullptr);
+  EXPECT_STREQ(inserted->data.func.receiver.name, "value");
+  EXPECT_EQ(inserted->data.func.receiver.type, TYPE_INT);
+
+  EXPECT_EQ(inserted->data.func.return_type, TYPE_INT);
+  EXPECT_TRUE(inserted->data.func.return_explicit);
+  EXPECT_EQ(inserted->data.func.analysis_state, ANALYSIS_NONE);
+  EXPECT_FALSE(inserted->data.func.is_main);
+  EXPECT_EQ(inserted->data.func.builtin, BI_NONE);
+  ASSERT_NE(inserted->data.func.label, nullptr);
+  EXPECT_STREQ(inserted->data.func.label, "fn$__ext$int_twice");
+
+  EXPECT_EQ(inserted->data.func.lists, nullptr);
+  EXPECT_EQ(inserted->data.func.list_count, 0u);
+  EXPECT_EQ(inserted->data.func.locals, nullptr);
+  EXPECT_EQ(inserted->data.func.local_count, 0u);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "twice", &found), ERR_OK);
+  EXPECT_EQ(found, inserted);
+
+  // Implicit return type (TYPE_UNKNOWN) must set return_explicit to false
+  Symbol* inferred = nullptr;
+  ASSERT_EQ(symtable_add_ext(table, "text", TYPE_STRING, "inferred", TYPE_UNKNOWN, &inferred),
+            ERR_OK);
+  ASSERT_NE(inferred, nullptr);
+  EXPECT_STREQ(inferred->name, "__ext$string_inferred");
+  EXPECT_TRUE(inferred->data.func.is_extension);
+  EXPECT_EQ(inferred->data.func.return_type, TYPE_UNKNOWN);
+  EXPECT_FALSE(inferred->data.func.return_explicit);
+}
+
+TEST_F(SymTableTest, AddExtCopiesReceiverAndMethodNames) {
+  char recv_buf[] = "receiver_name";
+  char method_buf[] = "method_name";
+  Symbol* inserted = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, recv_buf, TYPE_DOUBLE, method_buf, TYPE_INT, &inserted),
+            ERR_OK);
+  recv_buf[0] = 'X';
+  method_buf[0] = 'Y';
+
+  ASSERT_NE(inserted, nullptr);
+  EXPECT_STREQ(inserted->data.func.receiver.name, "receiver_name");
+  EXPECT_STREQ(inserted->name, "__ext$double_method_name");
+
+  Symbol* found = nullptr;
+  EXPECT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "method_name", &found), ERR_OK);
+  EXPECT_EQ(found, inserted);
+}
+
+TEST_F(SymTableTest, AddExtAndFindExtAllowOptionalOutputSymbol) {
+  EXPECT_EQ(symtable_add_ext(table, "x", TYPE_DOUBLE, "half", TYPE_DOUBLE, nullptr), ERR_OK);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "half", nullptr), ERR_OK);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "missing", nullptr), ERR_UNDEF);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "half", &found), ERR_OK);
+  ASSERT_NE(found, nullptr);
+  EXPECT_TRUE(found->data.func.is_extension);
+  EXPECT_STREQ(found->name, "__ext$double_half");
+}
+
+TEST_F(SymTableTest, AddExtRejectsDuplicateReceiverTypeAndNamePair) {
+  Symbol* first = nullptr;
+  Symbol* duplicate = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, "a", TYPE_INT, "compute", TYPE_INT, &first), ERR_OK);
+  // Same (recv_type, name) mangles to "__ext$int_compute" and must fail with ERR_REDEF
+  EXPECT_EQ(symtable_add_ext(table, "b", TYPE_INT, "compute", TYPE_STRING, &duplicate), ERR_REDEF);
+  EXPECT_EQ(duplicate, nullptr);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "compute", &found), ERR_OK);
+  EXPECT_EQ(found, first);
+  EXPECT_STREQ(found->data.func.receiver.name, "a");
+  EXPECT_EQ(found->data.func.return_type, TYPE_INT);
+}
+
+TEST_F(SymTableTest, AddExtAllowsSameMethodNameAcrossAllValidReceiverTypes) {
+  Symbol* ext_int = nullptr;
+  Symbol* ext_double = nullptr;
+  Symbol* ext_string = nullptr;
+  Symbol* ext_bool = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, "i", TYPE_INT, "describe", TYPE_STRING, &ext_int), ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "d", TYPE_DOUBLE, "describe", TYPE_STRING, &ext_double),
+            ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "s", TYPE_STRING, "describe", TYPE_STRING, &ext_string),
+            ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "b", TYPE_BOOLEAN, "describe", TYPE_STRING, &ext_bool), ERR_OK);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "describe", &found), ERR_OK);
+  EXPECT_EQ(found, ext_int);
+  EXPECT_STREQ(found->name, "__ext$int_describe");
+  EXPECT_STREQ(found->data.func.receiver.name, "i");
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "describe", &found), ERR_OK);
+  EXPECT_EQ(found, ext_double);
+  EXPECT_STREQ(found->name, "__ext$double_describe");
+  EXPECT_STREQ(found->data.func.receiver.name, "d");
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_STRING, "describe", &found), ERR_OK);
+  EXPECT_EQ(found, ext_string);
+  EXPECT_STREQ(found->name, "__ext$string_describe");
+  EXPECT_STREQ(found->data.func.receiver.name, "s");
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_BOOLEAN, "describe", &found), ERR_OK);
+  EXPECT_EQ(found, ext_bool);
+  EXPECT_STREQ(found->name, "__ext$boolean_describe");
+  EXPECT_STREQ(found->data.func.receiver.name, "b");
+
+  EXPECT_STRNE(ext_int->data.func.label, ext_double->data.func.label);
+  EXPECT_STRNE(ext_int->data.func.label, ext_string->data.func.label);
+}
+
+TEST_F(SymTableTest, AddExtAllowsMultipleMethodsOnSameReceiverType) {
+  Symbol* twice = nullptr;
+  Symbol* label = nullptr;
+  Symbol* plus = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "twice", TYPE_INT, &twice), ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "label", TYPE_STRING, &label), ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "other_recv", TYPE_INT, "plus", TYPE_INT, &plus), ERR_OK);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "twice", &found), ERR_OK);
+  EXPECT_EQ(found, twice);
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "label", &found), ERR_OK);
+  EXPECT_EQ(found, label);
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "plus", &found), ERR_OK);
+  EXPECT_EQ(found, plus);
+  EXPECT_STREQ(found->data.func.receiver.name, "other_recv");
+}
+
+TEST_F(SymTableTest, ExtensionDollarManglingPreventsCollisionsWithUserFunctions) {
+  Symbol* regular_fn = nullptr;
+  Symbol* underscore_fn = nullptr;
+  Symbol* ext_fn = nullptr;
+  Symbol* builtin_shadow_ext = nullptr;
+
+  // Regular function "transform" and extension "__ext$int_transform" must coexist
+  ASSERT_EQ(symtable_insert_func(table, "transform", TYPE_INT, false, &regular_fn), ERR_OK);
+  ASSERT_EQ(symtable_add_ext(table, "x", TYPE_INT, "transform", TYPE_INT, &ext_fn), ERR_OK);
+
+  // User-writable function with underscores cannot collide with '$' mangled extension name
+  ASSERT_EQ(symtable_insert_func(table, "__ext_int_transform", TYPE_INT, false, &underscore_fn),
+            ERR_OK);
+
+  // Extension method named "toStr" mangles to "__ext$int_toStr" and does not collide with builtin
+  ASSERT_EQ(symtable_add_ext(table, "x", TYPE_INT, "toStr", TYPE_STRING, &builtin_shadow_ext),
+            ERR_OK);
+
+  Symbol* found_func = nullptr;
+  Symbol* found_ext = nullptr;
+  Symbol* found_var = nullptr;
+
+  ASSERT_EQ(symtable_lookup_func(table, "transform", &found_func), ERR_OK);
+  EXPECT_EQ(found_func, regular_fn);
+  EXPECT_FALSE(found_func->data.func.is_extension);
+
+  ASSERT_EQ(symtable_lookup_func(table, "__ext_int_transform", &found_func), ERR_OK);
+  EXPECT_EQ(found_func, underscore_fn);
+  EXPECT_FALSE(found_func->data.func.is_extension);
+
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "transform", &found_ext), ERR_OK);
+  EXPECT_EQ(found_ext, ext_fn);
+  EXPECT_TRUE(found_ext->data.func.is_extension);
+
+  ASSERT_EQ(symtable_lookup_func(table, "toStr", &found_func), ERR_OK);
+  EXPECT_EQ(found_func->data.func.builtin, BI_TOSTR);
+  ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "toStr", &found_ext), ERR_OK);
+  EXPECT_EQ(found_ext, builtin_shadow_ext);
+
+  // Unmangled extension name must not match a regular function or variable
+  Symbol* ext_only = nullptr;
+  ASSERT_EQ(symtable_add_ext(table, "s", TYPE_STRING, "onlyExt", TYPE_INT, &ext_only), ERR_OK);
+  EXPECT_EQ(symtable_lookup_func(table, "onlyExt", &found_func), ERR_UNDEF);
+  EXPECT_EQ(symtable_lookup_var(table, "onlyExt", &found_var), ERR_UNDEF);
+
+  // Looking up or re-inserting by the exact mangled name accesses the underlying global entry
+  ASSERT_EQ(symtable_lookup_func(table, "__ext$string_onlyExt", &found_func), ERR_OK);
+  EXPECT_EQ(found_func, ext_only);
+  EXPECT_EQ(symtable_insert_func(table, "__ext$string_onlyExt", TYPE_INT, false, nullptr),
+            ERR_REDEF);
+}
+
+TEST_F(SymTableTest, ExtensionMethodsSupportParameterlessEmptyAndMultipleParamLists) {
+  Symbol* parameterless = nullptr;
+  Symbol* empty_parens = nullptr;
+  Symbol* single_param = nullptr;
+  Symbol* multi_list = nullptr;
+
+  // 1) def twice: Int (no parentheses -> 0 param lists)
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "twice", TYPE_INT, &parameterless), ERR_OK);
+  EXPECT_EQ(parameterless->data.func.list_count, 0u);
+  EXPECT_EQ(parameterless->data.func.lists, nullptr);
+
+  // 2) def label(): String (empty '()' -> 1 empty param list)
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "label", TYPE_STRING, &empty_parens),
+            ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(empty_parens), ERR_OK);
+  ASSERT_EQ(empty_parens->data.func.list_count, 1u);
+  EXPECT_EQ(empty_parens->data.func.lists[0].param_count, 0u);
+  EXPECT_EQ(empty_parens->data.func.lists[0].params, nullptr);
+
+  // 3) def plus(other: Int): Int (1 param list with 1 param)
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "plus", TYPE_INT, &single_param), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(single_param), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(single_param, "other", TYPE_INT), ERR_OK);
+  EXPECT_EQ(symtable_func_add_param(single_param, "other", TYPE_DOUBLE), ERR_REDEF);
+  ASSERT_EQ(single_param->data.func.list_count, 1u);
+  ASSERT_EQ(single_param->data.func.lists[0].param_count, 1u);
+  EXPECT_STREQ(single_param->data.func.lists[0].params[0].name, "other");
+  EXPECT_EQ(single_param->data.func.lists[0].params[0].type, TYPE_INT);
+
+  // 4) EXTKW + PARAMLISTS: def wrap(prefix: String)()(suffix: String, repeat: Int): String
+  ASSERT_EQ(symtable_add_ext(table, "base", TYPE_STRING, "wrap", TYPE_STRING, &multi_list), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(multi_list), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(multi_list, "prefix", TYPE_STRING), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(multi_list), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(multi_list), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(multi_list, "suffix", TYPE_STRING), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(multi_list, "repeat", TYPE_INT), ERR_OK);
+  EXPECT_EQ(symtable_func_add_param(multi_list, "prefix", TYPE_INT), ERR_REDEF);
+
+  ASSERT_EQ(multi_list->data.func.list_count, 3u);
+  EXPECT_EQ(multi_list->data.func.lists[0].param_count, 1u);
+  EXPECT_EQ(multi_list->data.func.lists[1].param_count, 0u);
+  EXPECT_EQ(multi_list->data.func.lists[2].param_count, 2u);
+}
+
+TEST_F(SymTableTest, ExtMethodParamRejectsCollisionWithReceiverAcrossAllParamLists) {
+  Symbol* ext = nullptr;
+  // extension (self: Int) def combine(a: Int)()(b: String, c: Double): Int
+  ASSERT_EQ(symtable_add_ext(table, "self", TYPE_INT, "combine", TYPE_INT, &ext), ERR_OK);
+
+  // List 0: parameter named "self" must collide with the extension receiver (ERR_REDEF)
+  ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
+  EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_INT), ERR_REDEF);
+  EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_STRING), ERR_REDEF);
+  EXPECT_EQ(ext->data.func.lists[0].param_count, 0u);
+
+  ASSERT_EQ(symtable_func_add_param(ext, "a", TYPE_INT), ERR_OK);
+  EXPECT_EQ(ext->data.func.lists[0].param_count, 1u);
+
+  // List 1 (empty) and List 2: receiver name must still be rejected in later parameter lists
+  ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
+  EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_DOUBLE), ERR_REDEF);
+  EXPECT_EQ(symtable_func_add_param(ext, "a", TYPE_DOUBLE), ERR_REDEF);
+  EXPECT_EQ(ext->data.func.lists[2].param_count, 0u);
+
+  ASSERT_EQ(symtable_func_add_param(ext, "b", TYPE_STRING), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext, "c", TYPE_DOUBLE), ERR_OK);
+  EXPECT_EQ(ext->data.func.lists[2].param_count, 2u);
+}
+
+TEST_F(SymTableTest, ExtensionMethodsAreVisibleAcrossAllScopesAndRejectedOutsideGlobalScope) {
+  Symbol* ext = nullptr;
+  Symbol* host_fn = nullptr;
+
+  ASSERT_EQ(symtable_add_ext(table, "s", TYPE_STRING, "shout", TYPE_STRING, &ext), ERR_OK);
+  ASSERT_EQ(symtable_insert_func(table, "host", TYPE_UNIT, false, &host_fn), ERR_OK);
+
+  // Visible in global scope
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_find_ext(table, TYPE_STRING, "shout", &found), ERR_OK);
+  EXPECT_EQ(found, ext);
+
+  // Visible inside a regular function body; adding new extension methods here must fail
+  ASSERT_EQ(symtable_enter_func(table, host_fn), ERR_OK);
+  ASSERT_EQ(symtable_find_ext(table, TYPE_STRING, "shout", &found), ERR_OK);
+  EXPECT_EQ(found, ext);
+
+  Symbol* nested_ext = nullptr;
+  EXPECT_EQ(symtable_add_ext(table, "s", TYPE_STRING, "nested", TYPE_STRING, &nested_ext),
+            ERR_INTERNAL);
+  EXPECT_EQ(nested_ext, nullptr);
+
+  // Visible inside a deeply nested block scope even if a local variable has the same name
+  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+  ASSERT_EQ(symtable_insert_var(table, "shout", TYPE_INT, false, nullptr), ERR_OK);
+  ASSERT_EQ(symtable_find_ext(table, TYPE_STRING, "shout", &found), ERR_OK);
+  EXPECT_EQ(found, ext);
+  ASSERT_EQ(symtable_scope_pop(table), ERR_OK);
+
+  symtable_leave_func(table);
+}
+
+TEST_F(SymTableTest, EnterAndLeaveExtMethodDeclaresReceiverParametersAndLocals) {
+  Symbol* ext_plus = nullptr;
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "plus", TYPE_INT, &ext_plus), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext_plus), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext_plus, "other", TYPE_INT), ERR_OK);
+
+  ASSERT_EQ(symtable_enter_func(table, ext_plus), ERR_OK);
+  EXPECT_EQ(symtable_current_func(table), ext_plus);
+
+  // Receiver and explicit parameters must both be declared as immutable params in body scope
+  Symbol* recv_sym = nullptr;
+  Symbol* param_sym = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "value", &recv_sym), ERR_OK);
+  ASSERT_EQ(symtable_lookup_var(table, "other", &param_sym), ERR_OK);
+  ASSERT_NE(recv_sym, nullptr);
+  ASSERT_NE(param_sym, nullptr);
+  EXPECT_EQ(recv_sym->data.var.type, TYPE_INT);
+  EXPECT_TRUE(recv_sym->data.var.is_param);
+  EXPECT_FALSE(recv_sym->data.var.is_mutable);
+  EXPECT_EQ(param_sym->data.var.type, TYPE_INT);
+  EXPECT_TRUE(param_sym->data.var.is_param);
+  EXPECT_FALSE(param_sym->data.var.is_mutable);
+  EXPECT_NE(recv_sym->data.var.unique_id, param_sym->data.var.unique_id);
+
+  // Redeclaring the receiver in the top-level body scope must fail with ERR_REDEF
+  Symbol* redef = nullptr;
+  EXPECT_EQ(symtable_insert_var(table, "value", TYPE_STRING, false, &redef), ERR_REDEF);
+  EXPECT_EQ(redef, nullptr);
+
+  // Shadowing the receiver in a nested block scope is permitted
+  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+  Symbol* shadowed = nullptr;
+  ASSERT_EQ(symtable_insert_var(table, "value", TYPE_STRING, true, &shadowed), ERR_OK);
+  ASSERT_NE(shadowed, nullptr);
+  EXPECT_NE(shadowed, recv_sym);
+  ASSERT_EQ(symtable_scope_pop(table), ERR_OK);
+
+  Symbol* restored = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "value", &restored), ERR_OK);
+  EXPECT_EQ(restored, recv_sym);
+
+  symtable_leave_func(table);
+  EXPECT_EQ(symtable_current_func(table), nullptr);
+  EXPECT_EQ(symtable_lookup_var(table, "value", &restored), ERR_UNDEF);
+  EXPECT_EQ(symtable_lookup_var(table, "other", &restored), ERR_UNDEF);
+}
+
+TEST_F(SymTableTest, ExtMethodLocalsPersistReceiverParamsAndBodyVarsAfterLeave) {
+  Symbol* ext = nullptr;
+  ASSERT_EQ(symtable_add_ext(table, "recv", TYPE_STRING, "format", TYPE_STRING, &ext), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext, "prefix", TYPE_STRING), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext, "count", TYPE_INT), ERR_OK);
+
+  ASSERT_EQ(symtable_enter_func(table, ext), ERR_OK);
+
+  Symbol* recv_sym = nullptr;
+  Symbol* prefix_sym = nullptr;
+  Symbol* count_sym = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "recv", &recv_sym), ERR_OK);
+  ASSERT_EQ(symtable_lookup_var(table, "prefix", &prefix_sym), ERR_OK);
+  ASSERT_EQ(symtable_lookup_var(table, "count", &count_sym), ERR_OK);
+
+  Symbol* body_var = nullptr;
+  ASSERT_EQ(symtable_insert_var(table, "result", TYPE_STRING, true, &body_var), ERR_OK);
+
+  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+  Symbol* shadowed_recv = nullptr;
+  ASSERT_EQ(symtable_insert_var(table, "recv", TYPE_INT, false, &shadowed_recv), ERR_OK);
+  ASSERT_EQ(symtable_scope_pop(table), ERR_OK);
+
+  symtable_leave_func(table);
+
+  // All 5 variables (receiver, 2 params, body var, shadowed block var) must persist in locals[]
+  ASSERT_EQ(ext->data.func.local_count, 5u);
+  ASSERT_NE(ext->data.func.locals, nullptr);
+  EXPECT_EQ(ext->data.func.locals[0], recv_sym);
+  EXPECT_EQ(ext->data.func.locals[1], prefix_sym);
+  EXPECT_EQ(ext->data.func.locals[2], count_sym);
+  EXPECT_EQ(ext->data.func.locals[3], body_var);
+  EXPECT_EQ(ext->data.func.locals[4], shadowed_recv);
+}
+
+TEST_F(SymTableTest, NestedEnterFuncBetweenExtensionMethodsIsolatesSameNamedReceivers) {
+  Symbol* ext_int = nullptr;
+  Symbol* ext_str = nullptr;
+
+  // Both extension methods use the receiver name "value" with different types
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "callerExt", TYPE_STRING, &ext_int), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext_int), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext_int, "step", TYPE_INT), ERR_OK);
+
+  ASSERT_EQ(symtable_add_ext(table, "value", TYPE_STRING, "calleeExt", TYPE_UNKNOWN, &ext_str),
+            ERR_OK);
+  ASSERT_EQ(symtable_func_add_param_list(ext_str), ERR_OK);
+  ASSERT_EQ(symtable_func_add_param(ext_str, "flag", TYPE_BOOLEAN), ERR_OK);
+
+  // Enter callerExt and push a nested block scope
+  ASSERT_EQ(symtable_enter_func(table, ext_int), ERR_OK);
+  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+  Symbol* caller_local = nullptr;
+  ASSERT_EQ(symtable_insert_var(table, "tmp", TYPE_INT, false, &caller_local), ERR_OK);
+
+  // Step into calleeExt while paused in callerExt's nested scope
+  ASSERT_EQ(symtable_enter_func(table, ext_str), ERR_OK);
+  EXPECT_EQ(symtable_current_func(table), ext_str);
+
+  Symbol* found = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
+  EXPECT_EQ(found->data.var.type, TYPE_STRING);
+  ASSERT_EQ(symtable_lookup_var(table, "flag", &found), ERR_OK);
+  EXPECT_EQ(symtable_lookup_var(table, "step", &found), ERR_UNDEF);
+  EXPECT_EQ(symtable_lookup_var(table, "tmp", &found), ERR_UNDEF);
+
+  // Leave calleeExt: callerExt's receiver ("value" : TYPE_INT) and nested scope must be restored
+  symtable_leave_func(table);
+  EXPECT_EQ(symtable_current_func(table), ext_int);
+
+  ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
+  EXPECT_EQ(found->data.var.type, TYPE_INT);
+  ASSERT_EQ(symtable_lookup_var(table, "step", &found), ERR_OK);
+  ASSERT_EQ(symtable_lookup_var(table, "tmp", &found), ERR_OK);
+  EXPECT_EQ(found, caller_local);
+  EXPECT_EQ(symtable_lookup_var(table, "flag", &found), ERR_UNDEF);
+
+  symtable_leave_func(table);
+  EXPECT_EQ(symtable_current_func(table), nullptr);
+}
+
+TEST_F(SymTableTest, ExtRejectsInvalidArgumentsUnsupportedReceiverTypesAndMissingLookups) {
+  Symbol* sym = nullptr;
+
+  // Lookup on an empty table returns ERR_UNDEF
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, "nonexistent", &sym), ERR_UNDEF);
+  EXPECT_EQ(sym, nullptr);
+
+  // Invalid NULL pointers return ERR_INTERNAL
+  EXPECT_EQ(symtable_add_ext(nullptr, "v", TYPE_INT, "m", TYPE_INT, &sym), ERR_INTERNAL);
+  EXPECT_EQ(symtable_add_ext(table, nullptr, TYPE_INT, "m", TYPE_INT, &sym), ERR_INTERNAL);
+  EXPECT_EQ(symtable_add_ext(table, "v", TYPE_INT, nullptr, TYPE_INT, &sym), ERR_INTERNAL);
+
+  EXPECT_EQ(symtable_find_ext(nullptr, TYPE_INT, "m", &sym), ERR_INTERNAL);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, nullptr, &sym), ERR_INTERNAL);
+
+  // Receiver types where ext_receiver_type_str() returns NULL must fail with ERR_TYPE
+  EXPECT_EQ(symtable_add_ext(table, "v", TYPE_UNKNOWN, "m", TYPE_INT, &sym), ERR_TYPE);
+  EXPECT_EQ(symtable_add_ext(table, "v", TYPE_ANY, "m", TYPE_INT, &sym), ERR_TYPE);
+
+  EXPECT_EQ(symtable_find_ext(table, TYPE_UNKNOWN, "m", &sym), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_ANY, "m", &sym), ERR_TYPE);
+
+  // Existing method on TYPE_INT must not match TYPE_STRING
+  ASSERT_EQ(symtable_add_ext(table, "v", TYPE_INT, "onlyOnInt", TYPE_INT, nullptr), ERR_OK);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_STRING, "onlyOnInt", &sym), ERR_UNDEF);
+  EXPECT_EQ(sym, nullptr);
+}
+
+TEST_F(SymTableTest, ExtErrorPathsClearNonNullOutputSymbolAndRejectOutOfRangeTypes) {
+  Symbol* valid = nullptr;
+  ASSERT_EQ(symtable_add_ext(table, "v", TYPE_INT, "ok", TYPE_INT, &valid), ERR_OK);
+  ASSERT_NE(valid, nullptr);
+
+  // Reused non-null output pointer must be cleared to nullptr on ERR_TYPE and ERR_INTERNAL
+  Symbol* dirty_out = valid;
+  EXPECT_EQ(symtable_add_ext(table, "v", TYPE_UNKNOWN, "m", TYPE_INT, &dirty_out), ERR_TYPE);
+  EXPECT_EQ(dirty_out, nullptr);
+
+  dirty_out = valid;
+  EXPECT_EQ(symtable_find_ext(table, TYPE_ANY, "ok", &dirty_out), ERR_TYPE);
+  EXPECT_EQ(dirty_out, nullptr);
+
+  dirty_out = valid;
+  EXPECT_EQ(symtable_add_ext(table, nullptr, TYPE_INT, "m", TYPE_INT, &dirty_out), ERR_INTERNAL);
+  EXPECT_EQ(dirty_out, nullptr);
+
+  dirty_out = valid;
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, nullptr, &dirty_out), ERR_INTERNAL);
+  EXPECT_EQ(dirty_out, nullptr);
+
+  // Out-of-range DataType values must be rejected with ERR_INTERNAL
+  const DataType invalid_type = static_cast<DataType>(999);
+  dirty_out = valid;
+  EXPECT_EQ(symtable_add_ext(table, "v", invalid_type, "m", TYPE_INT, &dirty_out), ERR_INTERNAL);
+  EXPECT_EQ(dirty_out, nullptr);
+
+  dirty_out = valid;
+  EXPECT_EQ(symtable_find_ext(table, invalid_type, "ok", &dirty_out), ERR_INTERNAL);
+  EXPECT_EQ(dirty_out, nullptr);
+}
+
 /* ======== simulated usage+dump ======== */
 TEST_F(SymTableTest, SymtableDump) {
   /*
@@ -960,5 +1455,5 @@ TEST_F(SymTableTest, SymtableDump) {
   ASSERT_EQ(symtable_insert_var(table, "character", TYPE_STRING, false, &ret),
             ERR_OK);  // val character
 
-  symtable_dump(table);
+  //symtable_dump(table);
 }
