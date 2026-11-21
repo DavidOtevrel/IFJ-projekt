@@ -66,13 +66,13 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
     }
 
     // add every paramlist and param to function's symtable entry
-    for (int i = 0; i < func_node->param_list_count; i++) {
+    for (int l = 0; l < func_node->param_list_count; l++) {
       err = symtable_func_add_param_list(func_sym);
       if (err != ERR_OK) return err;
 
-      ParamList* list = &func_node->param_lists[i];
-      for (size_t j = 0; j < list->param_count; j++) {
-        Param* param = &list->params[j];
+      const ParamList* list = &func_node->param_lists[l];
+      for (size_t p = 0; p < list->param_count; p++) {
+        const Param* param = &list->params[p];
         err = symtable_func_add_param(func_sym, param->name, param->type);
         if (err != ERR_OK) return err;
       }
