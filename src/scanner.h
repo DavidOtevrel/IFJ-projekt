@@ -109,21 +109,21 @@ typedef enum {
   EOL_FORBIDDEN, /**< line end is a syntax error (exit code 2) */
   EOL_OPTIONAL,  /**< line end is skipped like whitespace (INDENT / DEDENT still follow) */
   EOL_REQUIRED, /**< line end is returned as TOKEN_EOL, anything else is a syntax error (exit code 2) */
-  EOL_EXPR /**< inside an expression: a line end after an operand or ')' is returned as TOKEN_EOL
-                (the expression ends), after anything else (e.g. an operator) it is skipped like whitespace */
+  EOL_EXPR /**< inside an expression (e.g. after '1 + 2'): other tokens are returned as usual,
+                a line end is returned as TOKEN_EOL after an operand, ')' or a bare 'return',
+                after anything else (e.g. an operator) it is a syntax error (exit code 2) */
 } EOLRule;
 
 /**
  * @brief Reads the next token from the source file.
- * 
- * On lexical error prints a message to stderr and exits with code 1,
- * on a syntax error (e.g. a line end where the rule does not allow it) with code 2.
- * A line end in the file is LF (CRLF is read as LF).
- * After a token was read by peek_token(), the rule must be the same as in that peek (see peek_token()).
- * 
+ *
+ * Exits with code 1 on a lexical error and with code 2 on a syntax error
+ * (e.g. a line end where the rule forbids it). CRLF is read as LF.
+ * After peek_token() the rule must match the peek (see peek_token()).
+ *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
- * 
+ *
  * @return next token (TOKEN_EOF at the end of the file), free it with free_token()
  */
 Token get_token(FILE *input, EOLRule rule);
@@ -132,10 +132,10 @@ Token get_token(FILE *input, EOLRule rule);
  * @brief Returns the next token without consuming it.
  *
  * The following get_token() returns the same token (so does another peek_token()).
- * Both calls must use the same rule, because the line end is handled when the token is read
- * (a line end skipped by a peek with EOL_OPTIONAL cannot be asked for later).
- * A different rule is a bug of the caller and ends with exit code 99.
- * The token is read from the file by this call, so a lexical or syntax error is reported here.
+ * It must use the same rule as the peek, because the line end is handled when the token is read;
+ * a different rule ends with exit code 99. Exception: a token peeked with EOL_EXPR may be read
+ * with another rule unless it is TOKEN_EOL (then only EOL_REQUIRED or EOL_EXPR are allowed).
+ * A lexical or syntax error is reported here, as the token is read by this call.
  *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
