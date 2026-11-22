@@ -5,12 +5,13 @@
  * @brief GoogleTest unit tests of reduce() from expression_syntactic.c
  *
  * AI-generated (Claude), prompt: "prosim napis GoogleTest unit test pro redukcni funkci"
- *
  */
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <cstring>
+
+#define expression_syntactic expression_syntactic_in_test_reduction
 
 extern "C" {
 #include "expression_syntactic.c"

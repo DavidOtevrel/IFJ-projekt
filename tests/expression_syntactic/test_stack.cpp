@@ -6,12 +6,13 @@
  *
  * AI-generated (Claude), prompt: "prosim napis GoogleTest unit test pro muj zasobnik"
  */
-
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+
+#define expression_syntactic expression_syntactic_in_test_stack
 
 extern "C" {
 #include "expression_syntactic.c"  // staticke funkce zasobniku
