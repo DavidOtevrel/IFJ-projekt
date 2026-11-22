@@ -540,3 +540,80 @@ static ErrorCode shift(FILE* input, Stack* stack, TableTerminalClass next_elem_t
   }
   return ERR_OK;
 }
+
+// Main expression precedence syntactic analysis function
+
+ErrorCode expression_syntactic(FILE* input, ExprNode** expr_node) {
+  if (input == NULL || expr_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  *expr_node = NULL;
+
+  Stack stack;
+  stack_init(&stack);
+
+  // na dno zasobniku '$'
+  StackElem bottom_elem;
+  bottom_elem.kind = ELEM_TERMINAL;
+  bottom_elem.next = NULL;
+  bottom_elem.data.elem_terminal.terminal_class = TCLASS_EXPR_END;
+  bottom_elem.data.elem_terminal.token.type = TOKEN_EOF;
+  bottom_elem.data.elem_terminal.token.line = 0;
+  bottom_elem.data.elem_terminal.token.str = NULL;
+
+  ErrorCode error_code = stack_push(&stack, bottom_elem);
+
+  bool prev_operand_or_rparen = false;  // false - unarni, true - binarni operator
+
+  while (error_code == ERR_OK) {
+    StackElem topmost_terminal;  // radek tabuky
+    error_code = stack_topmost_terminal(&stack, &topmost_terminal);
+
+    if (error_code == ERR_OK) {
+      Token peeked_token = peek_token(input, EOL_EXPR);
+      TableTerminalClass peeked_tclass =
+          token_to_terminal_class(peeked_token.type, prev_operand_or_rparen);  // sloupec tabulky
+      free_token(&peeked_token);                                               // kopie z peek_token
+
+      // uspech - na zasobniku "$ E" (bottom top)
+      if (peeked_tclass == TCLASS_EXPR_END && stack.top != NULL &&
+          stack.top->kind == ELEM_EXPR_NODE && stack.top->next != NULL &&
+          stack.top->next->kind == ELEM_TERMINAL && stack.top->next->next == NULL) {
+        *expr_node = stack.top->data.elem_expr_node.expr_node;
+        stack_pop(&stack);  //  E
+        stack_pop(&stack);  // '$'
+        return ERR_OK;
+      }
+
+      // podle precedencni tabulky
+      TableCell operation =
+          PREC_TABLE[topmost_terminal.data.elem_terminal.terminal_class][peeked_tclass];
+
+      if (operation == LES) {
+        error_code = stack_insert_handle(&stack);  // '<' nad topmost terminal
+        if (error_code == ERR_OK) {
+          error_code = shift(input, &stack, peeked_tclass);
+        }
+        if (error_code == ERR_OK) {
+          prev_operand_or_rparen =
+              (peeked_tclass == TCLASS_ID || peeked_tclass == TCLASS_RPAREN);  // pro dalsi token
+        }
+      } else if (operation == EQL) {
+        error_code = shift(input, &stack, peeked_tclass);
+        if (error_code == ERR_OK) {
+          prev_operand_or_rparen =
+              (peeked_tclass == TCLASS_ID || peeked_tclass == TCLASS_RPAREN);  // pro dalsi token
+        }
+      } else if (operation == GRT) {
+        error_code = reduce(&stack);
+      } else {  // EMP
+        error_code = ERR_SYNTAX;
+      }
+    }
+  }
+
+  // chyba
+  stack_clear(&stack);
+  return error_code;
+}
