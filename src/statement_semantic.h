@@ -32,4 +32,16 @@
  */
 ErrorCode statement_semantic(Program* program, SymTable** out_symtable);
 
+/**
+ * @brief starts function body analysis on-demand
+ * (use when func with TYPE_UNKNOWN is called in an expression, and you need it's return type resolved)
+ * 
+ * @param[in] func_sym symbol of the TYPE_UNKNOWN function
+ * @param[in,out] symtable symbol table, where the resolved type is also updated
+ * @return  ERR_OK if body is semantically valid and type could be resolved
+ *          !ERR_OK if body has semantic errors (TODO: specify!)
+ *          ERR_INTERNAL on invalid args
+ */
+ErrorCode sem_resolve_func(Symbol* func_sym, SymTable* symtable);
+
 #endif
