@@ -14,9 +14,7 @@
 #include "error.h"
 
 /**
- * @brief parses an expression using precedence syntactic analysis
- *
- * builds the expression tree, fills in DataType only where it is explicit (literals)
+ * @brief parses an expression using precedence syntactic analysis and builds the expression tree
  *
  * @param[in] input source file opened for reading
  * @param[out] expr_node pointer to the root of the expression tree
