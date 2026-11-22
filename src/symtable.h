@@ -82,6 +82,8 @@ typedef struct FuncData {
   struct Symbol** locals;  // list of every declared local variable
   size_t local_count;
   size_t local_capacity;
+
+  struct FuncDef* node;  // pointer to func def node in AST
 } FuncData;
 
 /* ==== Symbol struct ==== */
