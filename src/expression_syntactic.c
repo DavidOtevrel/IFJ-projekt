@@ -513,3 +513,30 @@ static ErrorCode reduce(Stack* stack) {
   }
   return ERR_OK;
 }
+
+// Shift function
+
+/**
+ * @brief reads the next token and pushes it on the stack
+ *
+ * on error the caller cleans up the stack
+ *
+ * @param[in] input source file opened for reading
+ * @param[in,out] stack stack to modify
+ * @param[in] next_elem_tclass terminal class of the next token
+ * @return ERR_OK on success, ERR_INTERNAL on alloc error
+ */
+static ErrorCode shift(FILE* input, Stack* stack, TableTerminalClass next_elem_tclass) {
+  StackElem new_elem;
+  new_elem.kind = ELEM_TERMINAL;
+  new_elem.next = NULL;
+  new_elem.data.elem_terminal.terminal_class = next_elem_tclass;
+  new_elem.data.elem_terminal.token = get_token(input, EOL_EXPR);
+
+  ErrorCode error_code = stack_push(stack, new_elem);
+  if (error_code != ERR_OK) {
+    free_token(&new_elem.data.elem_terminal.token);
+    return error_code;
+  }
+  return ERR_OK;
+}
