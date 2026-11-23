@@ -62,3 +62,39 @@ ErrorCode ast_expr_create_int_to_double(ExprNode* integer, ExprNode** expr_node)
   *expr_node = new_node;
   return ERR_OK;
 }
+
+ErrorCode ast_expr_create_string(const char* string_start, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  char* string_copy = (char*)malloc(strlen(string_start) + 1);  // misto i pro konec retezce
+  if (string_copy == NULL) {
+    free(new_node);
+    return ERR_INTERNAL;
+  }
+  strcpy(string_copy, string_start);  // zkopiruje retezec
+
+  new_node->kind = KIND_STRING;
+  new_node->type = TYPE_STRING;
+  new_node->line = line;
+  new_node->data.kind_string.string_start = string_copy;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_unit(int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_UNIT;
+  new_node->type = TYPE_UNIT;
+  new_node->line = line;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
