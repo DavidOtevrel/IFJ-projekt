@@ -12,6 +12,7 @@
 #include "ast.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "error.h"
 #include "types.h"
@@ -128,6 +129,29 @@ ErrorCode ast_expr_create_binary(Operator op, ExprNode* left_operand, ExprNode* 
   new_node->data.kind_binary.op = op;
   new_node->data.kind_binary.left_operand = left_operand;
   new_node->data.kind_binary.right_operand = right_operand;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  char* name_copy = (char*)malloc(strlen(name) + 1);  // misto i pro konec retezce
+  if (name_copy == NULL) {
+    free(new_node);
+    return ERR_INTERNAL;
+  }
+  strcpy(name_copy, name);  // zkopiruje retezec
+
+  new_node->kind = KIND_VARIABLE;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_variable.name = name_copy;
+  new_node->data.kind_variable.sym = NULL;  // semanticka analyza
 
   *expr_node = new_node;
   return ERR_OK;
