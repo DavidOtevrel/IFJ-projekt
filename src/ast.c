@@ -156,3 +156,26 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
   *expr_node = new_node;
   return ERR_OK;
 }
+
+// Expression tree destroy function
+
+void ast_expr_destroy(ExprNode* expr_node) {
+  if (expr_node == NULL) {  // pro prazdny strom se nic nestane
+    return;
+  }
+
+  if (expr_node->kind == KIND_INT_TO_DOUBLE) {
+    ast_expr_destroy(expr_node->data.kind_int_to_double.integer);
+  } else if (expr_node->kind == KIND_STRING) {
+    free(expr_node->data.kind_string.string_start);
+  } else if (expr_node->kind == KIND_UNARY) {
+    ast_expr_destroy(expr_node->data.kind_unary.operand);
+  } else if (expr_node->kind == KIND_BINARY) {
+    ast_expr_destroy(expr_node->data.kind_binary.left_operand);
+    ast_expr_destroy(expr_node->data.kind_binary.right_operand);
+  } else if (expr_node->kind == KIND_VARIABLE) {
+    free(expr_node->data.kind_variable.name);  // sym se neuvolnuje (vlastni symtable)
+  }
+
+  free(expr_node);
+}
