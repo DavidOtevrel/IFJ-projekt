@@ -19,6 +19,14 @@ typedef struct BlockResult {
   bool all_branches_unit;
 } BlockResult;
 
+// temporary stub because expression_semantic.c doesnt exist yet
+// TODO: remove once it's first PR is merged
+ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
+  (void)expr_node;
+  (void)table;
+  return ERR_OK;
+}
+
 /**
  * @brief checks if expr type is compatible with expected_type, performs implicit int->double conversion if possible
  * @param[in,out] expr expression ast node
@@ -135,9 +143,8 @@ static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
   if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
 
   // 1) send RHS to expression_semantic
-  ErrorCode err;
-  // ErrorCode err = expression_semantic(stmt->data.stmt_var_def.init, table);
-  // if (err != ERR_OK) return err;
+  ErrorCode err = expression_semantic(stmt->data.stmt_var_def.init, table);
+  if (err != ERR_OK) return err;
 
   DataType init_type = stmt->data.stmt_var_def.init->type;
   if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_TYPE;  //useless?
@@ -179,8 +186,8 @@ static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
   if (!var_sym->data.var.is_mutable) return ERR_IMMUTABLE;
 
   // 3) evaluate RHS expression
-  // err = expression_semantic(stmt->data.stmt_assign.value, table);
-  // if (err != ERR_OK) return err;
+  err = expression_semantic(stmt->data.stmt_assign.value, table);
+  if (err != ERR_OK) return err;
 
   // check if variable is compatible with evaluated RHS type
   err = check_convert_expr_type(&stmt->data.stmt_assign.value, var_sym->data.var.type);
@@ -210,14 +217,20 @@ static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block
     switch (stmt->kind) {
       case STMT_VAR_DEF:
         err = analyze_stmt_var_def(stmt, table);
-        last_type = TYPE_UNIT;  // 'block ending in var def has result Unit'
+        last_type = TYPE_UNIT;  // 'block ending with var def has result Unit'
         break;
       case STMT_ASSIGN:
         err = analyze_stmt_assign(stmt, table);
-        last_type = TYPE_UNIT;  // 'block ending in assignment has result Unit'
+        last_type = TYPE_UNIT;  // 'block ending with assignment has result Unit'
         break;
       case STMT_EXPR:
-        // TODO
+        if (!stmt->data.stmt_expr.expr) return ERR_INTERNAL;
+        err = expression_semantic(stmt->data.stmt_expr.expr, table);
+        if (err == ERR_OK) {
+          // 'one-line or multi-line block ending with expr has result of expr type'
+          last_type = stmt->data.stmt_expr.expr->type;
+          if (last_type == TYPE_UNKNOWN || last_type == TYPE_ANY) return ERR_TYPE;
+        }
         break;
       case STMT_RETURN:
         //TODO
