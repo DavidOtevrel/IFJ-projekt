@@ -98,3 +98,37 @@ ErrorCode ast_expr_create_unit(int line, ExprNode** expr_node) {
   *expr_node = new_node;
   return ERR_OK;
 }
+
+ErrorCode ast_expr_create_unary(Operator op, ExprNode* operand, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_UNARY;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_unary.op = op;
+  new_node->data.kind_unary.operand = operand;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_binary(Operator op, ExprNode* left_operand, ExprNode* right_operand,
+                                 int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_BINARY;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_binary.op = op;
+  new_node->data.kind_binary.left_operand = left_operand;
+  new_node->data.kind_binary.right_operand = right_operand;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
