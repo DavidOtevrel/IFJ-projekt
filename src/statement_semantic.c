@@ -31,7 +31,7 @@ static ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type
   if (!expr || !(*expr)) return ERR_INTERNAL;
 
   DataType expr_type = (*expr)->type;
-  if (expr_type == TYPE_UNKNOWN || TYPE_ANY) return ERR_INTERNAL;
+  if (expr_type == TYPE_UNKNOWN || expr_type == TYPE_ANY) return ERR_INTERNAL;
   if (expr_type == expected_type) return ERR_OK;
 
   if (expr_type == TYPE_INT && expected_type == TYPE_DOUBLE) {
@@ -127,8 +127,120 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
   return ERR_OK;
 }
 
+// forward declaration for recursion
+static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res);
+
+// var/val name[: type] = init
+static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
+  if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
+
+  // 1) send RHS to expression_semantic
+  ErrorCode err;
+  // ErrorCode err = expression_semantic(stmt->data.stmt_var_def.init, table);
+  // if (err != ERR_OK) return err;
+
+  DataType init_type = stmt->data.stmt_var_def.init->type;
+  if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_TYPE;  //useless?
+
+  // 2) resolve type
+  DataType var_type = stmt->data.stmt_var_def.type;
+  if (var_type == TYPE_UNKNOWN) {
+    // infer if implicit
+    var_type = init_type;
+    stmt->data.stmt_var_def.type = var_type;
+  } else {
+    // check compatibility if explicit
+    err = check_convert_expr_type(&stmt->data.stmt_var_def.init, var_type);
+    if (err != ERR_OK) return err;
+  }
+
+  // 3) insert var identifier to symtable
+  // this has to be last, so 'var x = x + 5' triggers ERR_UNDEF during expr_semantic()
+  Symbol* sym = NULL;
+  err = symtable_insert_var(table, stmt->data.stmt_var_def.name, var_type,
+                            stmt->data.stmt_var_def.is_mutable, &sym);
+  if (err != ERR_OK) return err;
+
+  // 4) link definition to identifier symtable entry
+  stmt->data.stmt_var_def.sym = sym;
+  return ERR_OK;
+}
+
+// name = value
+static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
+  if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
+
+  // 1) check if name name is defined
+  Symbol* var_sym = NULL;
+  ErrorCode err = symtable_lookup_var(table, stmt->data.stmt_assign.name, &var_sym);
+  if (err != ERR_OK) return err;  // UNDEF falls here
+
+  // 2) cant assign to immutable variable
+  if (!var_sym->data.var.is_mutable) return ERR_IMMUTABLE;
+
+  // 3) evaluate RHS expression
+  // err = expression_semantic(stmt->data.stmt_assign.value, table);
+  // if (err != ERR_OK) return err;
+
+  // check if variable is compatible with evaluated RHS type
+  err = check_convert_expr_type(&stmt->data.stmt_assign.value, var_sym->data.var.type);
+  if (err != ERR_OK) return err;
+
+  // 4) link assignment to identifier symtable entry
+  stmt->data.stmt_assign.sym = var_sym;
+  return ERR_OK;
+}
+
 static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
-  if (!block || !table || !block_res) return ERR_INTERNAL;
+  if (!block || block->statement_count <= 0 || !table || !block_res) return ERR_INTERNAL;
+
+  bool any_always_returns = false;
+  DataType last_type = TYPE_UNIT;
+  bool last_ends_with_if = false;
+  bool last_all_branches_unit = false;
+
+  for (int i = 0; i < block->statement_count; i++) {
+    StmtNode* stmt = block->statements[i];
+    if (!stmt) return ERR_INTERNAL;
+
+    ErrorCode err = ERR_OK;
+    last_ends_with_if = false;
+    last_all_branches_unit = false;
+
+    switch (stmt->kind) {
+      case STMT_VAR_DEF:
+        err = analyze_stmt_var_def(stmt, table);
+        last_type = TYPE_UNIT;  // 'block ending in var def has result Unit'
+        break;
+      case STMT_ASSIGN:
+        err = analyze_stmt_assign(stmt, table);
+        last_type = TYPE_UNIT;  // 'block ending in assignment has result Unit'
+        break;
+      case STMT_EXPR:
+        // TODO
+        break;
+      case STMT_RETURN:
+        //TODO
+        break;
+      case STMT_IF:
+        //TODO
+        break;
+      case STMT_WHILE:
+        //TODO
+        break;
+      case STMT_FOR:
+        //TODO
+        break;
+      default:
+        return ERR_INTERNAL;
+    }
+    if (err != ERR_OK) return err;
+  }
+
+  block_res->type = last_type;
+  block_res->always_returns = any_always_returns;
+  block_res->ends_with_if = last_ends_with_if;
+  block_res->all_branches_unit = last_all_branches_unit;
   return ERR_OK;
 }
 
