@@ -1,6 +1,6 @@
 /**
  * IFJ26
- * @file LL_parser.c
+ * @file statement_syntactic.c
  *
  * @brief recursive descent (LL) parser, one static function per nonterminal of the LL grammar
  * @author Johana Zatloukalova (xzatloj00)
