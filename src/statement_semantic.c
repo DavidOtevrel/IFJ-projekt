@@ -9,11 +9,45 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include <string.h>
+
+#include "expression_semantic.h"
+
+typedef struct BlockResult {
+  DataType type;  // result type of the last statement (TYPE_UNIT if var def, assignment, loop)
+  bool always_returns;
+  bool ends_with_if;
+  bool all_branches_unit;
+} BlockResult;
+
+/**
+ * @brief checks if expr type is compatible with expected_type, performs implicit int->double conversion if possible
+ * @param[in,out] expr expression ast node
+ * @param[in] expected_type type to validate against
+ * @return  ERR_OK if types are compatible (exact match or converted int->double)
+ *          ERR_TYPE if types are incompatible
+ *          ERR_INTERNAL on alloc error
+*/
+static ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type) {
+  if (!expr || !(*expr)) return ERR_INTERNAL;
+
+  DataType expr_type = (*expr)->type;
+  if (expr_type == TYPE_UNKNOWN || TYPE_ANY) return ERR_INTERNAL;
+  if (expr_type == expected_type) return ERR_OK;
+
+  if (expr_type == TYPE_INT && expected_type == TYPE_DOUBLE) {
+    ExprNode* wrapped = NULL;
+    ErrorCode err = ast_expr_create_int_to_double(*expr, &wrapped);
+    if (err != ERR_OK) return err;
+    *expr = wrapped;
+    return ERR_OK;
+  }
+
+  return ERR_TYPE;
+}
 
 /**
  * @brief validates if the @main function signature follows spec
- * @param[in] func_node ast node of @main
+ * @param[in] func_node @main header AST node
  * @return  ERR_OK if @main is semantically correct,
  *          ERR_ARGS if @main has any parameters or is an ext method,
  *          ERR_TYPE if @main explicitly returns non-Unit,
@@ -38,15 +72,15 @@ static ErrorCode validate_main_signature(const FuncDef* func_node) {
 }
 
 /**
- * @brief validates all functions signature ast nodes, inserts them and their parameters to symtable
- * @param[in] program program, containing list of all function definition ast nodes
+ * @brief validates all function signature ast nodes, inserts them and their parameters to symtable
+ * @param[in] program AST root node
  * @param[in] table symbol table
- * @return  ERR_OK if all signatures are valid and get inserted
+ * @return  ERR_OK if all signatures are valid and got inserted
  *          ERR_REDEF on function/param/ext method redefintion, multiple @mains
- *          ERR_UNDEF if no @main found
- *          ERR_TYPE on explicit non-Unit @main return type, unsupported ext method receiver type
+ *          ERR_UNDEF if no @main is found
+ *          ERR_TYPE on explicit non-Unit @main, unsupported ext method receiver type
  *          ERR_ARGS if @main has any parameters or is an ext method
- *          ERR_INTERNAL on alloc failure, invalid args (including badly constructed AST)
+ *          ERR_INTERNAL on alloc failure, invalid args
  */
 static ErrorCode pass_register_functions(Program* program, SymTable* table) {
   if (!program || !table) return ERR_INTERNAL;
@@ -61,7 +95,7 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
 
     // validate @main
     if (func_node->is_main) {
-      if (main_found) return ERR_REDEF;  // there must exactly one @main
+      if (main_found) return ERR_REDEF;  // multiple @mains
       main_found = true;
 
       err = validate_main_signature(func_node);
@@ -80,15 +114,148 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
     }
     if (err != ERR_OK) return err;
 
-    // link returned symbol to AST node
-    func_node->sym = func_sym;
+    // link inserted symtable entry to AST node (both ways)
+    func_node->sym = func_sym;             // ast->symtable
+    func_sym->data.func.node = func_node;  // symtable->ast
 
     // validate and transfer ownership of ParamLists
     err = symtable_func_take_params(func_sym, &func_node->param_lists);
     if (err != ERR_OK) return err;
   }
 
-  if (!main_found) return ERR_UNDEF;
+  if (!main_found) return ERR_UNDEF;  // no @main
+  return ERR_OK;
+}
+
+static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
+  if (!block || !table || !block_res) return ERR_INTERNAL;
+  return ERR_OK;
+}
+
+/**
+ * @brief resolves function return type based on header and body analysis result, updates AST/symtable accordingly
+ * @param[in] func_node function header AST node
+ * @param[in] body_res body analysis result
+ * @return  ERR_OK if compatible
+ *          ERR_TYPE if incompatible
+ *          ERR_INTERNAL on invalid args
+ */
+static ErrorCode resolve_func_return(FuncDef* func_node, BlockResult* body_res) {
+  if (!func_node || !func_node->sym || !func_node->body || func_node->body->statement_count <= 0 ||
+      !body_res) {
+    return ERR_INTERNAL;
+  }
+
+  FuncData* fdata = &func_node->sym->data.func;
+  if (fdata->analysis_state != ANALYSIS_IN_PROGRESS) return ERR_INTERNAL;
+
+  // 1) explicit Unit => return value gets evaluated and discarded, returns '()'
+  if (fdata->return_explicit && func_node->return_type == TYPE_UNIT) return ERR_OK;
+
+  // 2) explicit non-Unit
+  if (fdata->return_explicit) {
+    if (body_res->always_returns) {
+      // all nested returns already validated by recursive analyze_block()
+      return ERR_OK;
+    }
+    if (body_res->ends_with_if) {
+      // STMT_IF has to 'return' on all branches
+      return ERR_TYPE;
+    }
+
+    // single statement -> check type compatibility + implicit convert if possible
+    StmtNode* last_st = func_node->body->statements[func_node->body->statement_count - 1];
+    if (!last_st || last_st->kind != STMT_EXPR) {
+      // var_def, assign, and all loops resolve to Unit => incompatible
+      return ERR_TYPE;
+    }
+    return check_convert_expr_type(&last_st->data.stmt_expr.expr, fdata->return_type);
+  }
+
+  // 3) implicit type => validate and update ast/symtable entries
+  DataType inferred_type = TYPE_UNKNOWN;
+
+  if (body_res->ends_with_if) {
+    if (!body_res->all_branches_unit) {
+      return ERR_TYPE;
+    }
+    // IF_STMT is last and all branches are Unit => function returns Unit
+    inferred_type = TYPE_UNIT;
+  } else {
+    // function returns body_res type, if it isnt UNKNOWN or ANY
+    if (body_res->type == TYPE_UNKNOWN || body_res->type == TYPE_ANY) {
+      return ERR_TYPE;
+    }
+    inferred_type = body_res->type;
+  }
+
+  // implicit @main can only return Unit
+  if (func_node->is_main && inferred_type != TYPE_UNIT) return ERR_TYPE;
+
+  func_node->return_type = inferred_type;
+  fdata->return_type = inferred_type;
+
+  return ERR_OK;
+}
+
+/**
+ * @brief analyses function body, resolves return type
+ * @param[in] func_node function header AST node
+ * @param[in] table symbol table
+ */
+static ErrorCode analyze_func(FuncDef* func_node, SymTable* table) {
+  if (!func_node || !table || !func_node->sym || !func_node->body) return ERR_INTERNAL;
+  FuncData* fdata = &func_node->sym->data.func;
+
+  // analysis already done on-demand
+  if (fdata->analysis_state == ANALYSIS_DONE) return ERR_OK;
+
+  fdata->analysis_state = ANALYSIS_IN_PROGRESS;
+  ErrorCode err = symtable_enter_func(table, func_node->sym);
+  if (err != ERR_OK) return err;
+
+  BlockResult body_res = {.type = TYPE_UNKNOWN,
+                          .always_returns = false,
+                          .ends_with_if = false,
+                          .all_branches_unit = false};
+  // recursively analyze all blocks
+  err = analyze_block(func_node->body, table, &body_res);
+  symtable_leave_func(table);
+  if (err != ERR_OK) return err;
+
+  err = resolve_func_return(func_node, &body_res);
+  if (err != ERR_OK) return err;
+
+  fdata->analysis_state = ANALYSIS_DONE;
+  return ERR_OK;
+}
+
+ErrorCode sem_resolve_func(Symbol* func_sym, SymTable* symtable) {
+  if (!func_sym || !symtable || func_sym->kind != SYM_FUNC) return ERR_INTERNAL;
+
+  FuncData* fdata = &func_sym->data.func;
+  if (fdata->analysis_state == ANALYSIS_DONE || fdata->return_explicit) return ERR_OK;
+
+  // recursive function cannot have an implicit return type
+  if (fdata->analysis_state == ANALYSIS_IN_PROGRESS) return ERR_TYPE;
+
+  if (!fdata->node) return ERR_INTERNAL;
+
+  return analyze_func(fdata->node, symtable);
+}
+
+/**
+ * @brief calls for each function body's semantic analysis
+ * @param[in] program list of function ast nodes
+ * @param[in] table symbol table
+ * @return ERR_OK if all function bodies are semantically valid
+ */
+static ErrorCode pass_analyze_bodies(Program* program, SymTable* table) {
+  if (!program || !table) return ERR_INTERNAL;
+  for (int i = 0; i < program->function_count; i++) {
+    ErrorCode err = analyze_func(program->functions[i], table);
+    if (err != ERR_OK) return err;
+  }
   return ERR_OK;
 }
 
@@ -108,7 +275,11 @@ ErrorCode statement_semantic(Program* program, SymTable** out_symtable) {
   }
 
   // AST Pass 2: recursive on-demand function body analysis
-  // TODO :)
+  err = pass_analyze_bodies(program, symtable);
+  if (err != ERR_OK) {
+    symtable_destroy(symtable);
+    return err;
+  }
 
   *out_symtable = symtable;
   return ERR_OK;
