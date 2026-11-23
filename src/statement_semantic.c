@@ -13,10 +13,10 @@
 #include "expression_semantic.h"
 
 typedef struct BlockResult {
-  DataType type;  // result type of the last statement (TYPE_UNIT if var def, assignment, loop)
-  bool always_returns;
-  bool ends_with_if;
-  bool all_branches_unit;
+  DataType type;           // type of the last statement (TYPE_UNIT if var def, assignment, loop)
+  bool ends_with_return;   // all branches end with STMT_RETURN
+  bool ends_with_if;       // last statement is STMT_IF
+  bool all_branches_unit;  // all STMT_IF branches end with Unit (always false if !ends_with_if)
 } BlockResult;
 
 // temporary stub because expression_semantic.c doesnt exist yet
@@ -138,7 +138,9 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
 // forward declaration for recursion
 static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res);
 
-// var/val name[: type] = init
+/**
+ * @brief analyzes variable definition statement: 'var/val name[: type] = init'
+ */
 static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
   if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
 
@@ -147,7 +149,7 @@ static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
   if (err != ERR_OK) return err;
 
   DataType init_type = stmt->data.stmt_var_def.init->type;
-  if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_TYPE;  //useless?
+  if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_TYPE;
 
   // 2) resolve type
   DataType var_type = stmt->data.stmt_var_def.type;
@@ -173,9 +175,11 @@ static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
   return ERR_OK;
 }
 
-// name = value
+/**
+ * @brief analyzes variable assignment statement 'name = value'
+ */
 static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
-  if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
+  if (!stmt->data.stmt_assign.name || !stmt->data.stmt_assign.value) return ERR_INTERNAL;
 
   // 1) check if name name is defined
   Symbol* var_sym = NULL;
@@ -198,42 +202,80 @@ static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
   return ERR_OK;
 }
 
+/**
+ * @brief analyzes return statement 'return value'
+ */
+static ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
+  Symbol* current_func = symtable_current_func(table);
+  if (!current_func) return ERR_INTERNAL;
+
+  FuncData* fdata = &current_func->data.func;
+
+  // 1) return can appear only in functions that have an explicit return type
+  if (!fdata->return_explicit) return ERR_TYPE;
+
+  ExprNode* value = stmt->data.stmt_return.value;
+
+  // 2) standalone return can only be used in func that returns Unit
+  if (value == NULL) {
+    return (fdata->return_type == TYPE_UNIT) ? ERR_OK : ERR_TYPE;
+  }
+
+  // 3) evaluate return value
+  ErrorCode err = expression_semantic(stmt->data.stmt_return.value, table);
+  if (err != ERR_OK) return err;
+
+  if (value->type == TYPE_UNKNOWN || value->type == TYPE_ANY) return ERR_INTERNAL;
+
+  // return of explicit Unit func gets discarded, but is valid
+  if (fdata->return_type == TYPE_UNIT) {
+    return ERR_OK;
+  }
+
+  // return of explicit non-Unit must be compatible
+  return check_convert_expr_type(&stmt->data.stmt_return.value, fdata->return_type);
+}
+
+/**
+ * @brief recursive function for analyzing blocks
+ */
 static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
   if (!block || block->statement_count <= 0 || !table || !block_res) return ERR_INTERNAL;
 
-  bool any_always_returns = false;
-  DataType last_type = TYPE_UNIT;
-  bool last_ends_with_if = false;
-  bool last_all_branches_unit = false;
+  BlockResult stmt_res = {0};
 
   for (int i = 0; i < block->statement_count; i++) {
     StmtNode* stmt = block->statements[i];
     if (!stmt) return ERR_INTERNAL;
 
     ErrorCode err = ERR_OK;
-    last_ends_with_if = false;
-    last_all_branches_unit = false;
+    stmt_res = (BlockResult){.type = TYPE_UNIT,
+                             .ends_with_return = false,
+                             .ends_with_return = false,
+                             .all_branches_unit = false};
 
     switch (stmt->kind) {
       case STMT_VAR_DEF:
         err = analyze_stmt_var_def(stmt, table);
-        last_type = TYPE_UNIT;  // 'block ending with var def has result Unit'
+        stmt_res.type = TYPE_UNIT;  // 'block ending with var def has result Unit'
         break;
       case STMT_ASSIGN:
         err = analyze_stmt_assign(stmt, table);
-        last_type = TYPE_UNIT;  // 'block ending with assignment has result Unit'
+        stmt_res.type = TYPE_UNIT;  // 'block ending with assignment has result Unit'
         break;
       case STMT_EXPR:
         if (!stmt->data.stmt_expr.expr) return ERR_INTERNAL;
         err = expression_semantic(stmt->data.stmt_expr.expr, table);
         if (err == ERR_OK) {
           // 'one-line or multi-line block ending with expr has result of expr type'
-          last_type = stmt->data.stmt_expr.expr->type;
-          if (last_type == TYPE_UNKNOWN || last_type == TYPE_ANY) return ERR_TYPE;
+          stmt_res.type = stmt->data.stmt_expr.expr->type;
+          if (stmt_res.type == TYPE_UNKNOWN || stmt_res.type == TYPE_ANY) return ERR_TYPE;
         }
         break;
       case STMT_RETURN:
-        //TODO
+        err = analyze_stmt_return(stmt, table);
+        stmt_res.type = TYPE_UNKNOWN;
+        stmt_res.ends_with_return = true;
         break;
       case STMT_IF:
         //TODO
@@ -250,10 +292,7 @@ static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block
     if (err != ERR_OK) return err;
   }
 
-  block_res->type = last_type;
-  block_res->always_returns = any_always_returns;
-  block_res->ends_with_if = last_ends_with_if;
-  block_res->all_branches_unit = last_all_branches_unit;
+  *block_res = stmt_res;
   return ERR_OK;
 }
 
@@ -279,7 +318,7 @@ static ErrorCode resolve_func_return(FuncDef* func_node, BlockResult* body_res) 
 
   // 2) explicit non-Unit
   if (fdata->return_explicit) {
-    if (body_res->always_returns) {
+    if (body_res->ends_with_return) {
       // all nested returns already validated by recursive analyze_block()
       return ERR_OK;
     }
@@ -324,7 +363,7 @@ static ErrorCode resolve_func_return(FuncDef* func_node, BlockResult* body_res) 
 }
 
 /**
- * @brief analyses function body, resolves return type
+ * @brief analyzes function body, resolves return type
  * @param[in] func_node function header AST node
  * @param[in] table symbol table
  */
@@ -340,7 +379,7 @@ static ErrorCode analyze_func(FuncDef* func_node, SymTable* table) {
   if (err != ERR_OK) return err;
 
   BlockResult body_res = {.type = TYPE_UNKNOWN,
-                          .always_returns = false,
+                          .ends_with_return = false,
                           .ends_with_if = false,
                           .all_branches_unit = false};
   // recursively analyze all blocks
