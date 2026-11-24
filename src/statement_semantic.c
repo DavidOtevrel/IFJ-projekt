@@ -12,6 +12,7 @@
 
 #include "expression_semantic.h"
 
+/** @brief used to determine return type by propagating up through recursive analyze_block() */
 typedef struct BlockResult {
   DataType type;           // type of the last statement (TYPE_UNIT if var def, assignment, loop)
   bool ends_with_return;   // all branches end with STMT_RETURN
@@ -34,7 +35,7 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
  * @param[in] expected_type type to validate against
  * @return  ERR_OK if types are compatible (exact match or converted int->double)
  *          ERR_TYPE if types are incompatible
- *          ERR_INTERNAL on alloc error
+ *          ERR_INTERNAL on AST alloc failure
 */
 // TODO: static
 ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type) {
@@ -92,7 +93,7 @@ ErrorCode validate_main_signature(const FuncDef* func_node) {
  *          ERR_UNDEF if no @main is found
  *          ERR_TYPE on explicit non-Unit @main, unsupported ext method receiver type
  *          ERR_ARGS if @main has any parameters or is an ext method
- *          ERR_INTERNAL on alloc failure, invalid args
+ *          ERR_INTERNAL on invalid args, symtable failure
  */
 // TODO: static
 ErrorCode pass_register_functions(Program* program, SymTable* table) {
@@ -140,12 +141,28 @@ ErrorCode pass_register_functions(Program* program, SymTable* table) {
   return ERR_OK;
 }
 
-// forward declaration for recursion
+/**
+ * @brief recursive function for analyzing blocks
+ * 
+ * - analyzes each statement based on it's kind
+ *    - nested blocks cause this function to get called recursively
+ * - evaluated return of nested blocks get propagated through BlockResult*
+ * @param[in] block
+ * @param[in] table
+ * @param[in] block_res
+ */
+// (forward declaration for recursion)
 // TODO: static
 ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res);
 
 /**
  * @brief analyzes variable definition statement: 'var/val name[: type] = init'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_TYPE if type mismatch
+ *          ERR_UNDEF if defined var is prematurely used in RHS
+ *          ERR_INTERNAL on invalid args, symtable failure
  */
 // TODO: static
 ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
@@ -185,13 +202,19 @@ ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
 
 /**
  * @brief analyzes variable assignment statement 'name = value'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_UNDEF if assigning to undefined var
+ *          ERR_TYPE on type mismatch
+ *          ERR_INTERNAL on invalid args
  */
 // TODO: static
 ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
   if (!stmt || !table) return ERR_INTERNAL;
   if (!stmt->data.stmt_assign.name || !stmt->data.stmt_assign.value) return ERR_INTERNAL;
 
-  // 1) check if name name is defined
+  // 1) check if name is defined
   Symbol* var_sym = NULL;
   ErrorCode err = symtable_lookup_var(table, stmt->data.stmt_assign.name, &var_sym);
   if (err != ERR_OK) return err;  // UNDEF falls here
@@ -214,6 +237,11 @@ ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
 
 /**
  * @brief analyzes return statement 'return value'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_TYPE if return type is invalid for func type
+ *          ERR_INTENRAL on invalid args
  */
 // TODO: static
 ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
@@ -266,6 +294,11 @@ bool branch_ends_with_unit(const BlockResult* branch_res) {
  *    then_block
  * else
  *    else_block'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_TYPE if condition isnt Boolean
+ *          ERR_INTERNAL on invalid args, symtable failure
  */
 // TODO: static
 ErrorCode analyze_stmt_if(StmtNode* stmt, SymTable* table, BlockResult* if_res) {
@@ -310,14 +343,45 @@ ErrorCode analyze_stmt_if(StmtNode* stmt, SymTable* table, BlockResult* if_res) 
 }
 
 /**
- * @brief recursive function for analyzing blocks
+ * @brief analyzes while statement
+ * 'while condition do
+ *    body'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_TYPE if condition isnt Boolean
+ *          ERR_INTERNAL on invalid args, symtable failure
  */
+// TODO: static
+ErrorCode analyze_stmt_while(StmtNode* stmt, SymTable* table) {
+  if (!stmt || !table) return ERR_INTERNAL;
+  if (!stmt->data.stmt_while.condition || !stmt->data.stmt_while.body) return ERR_INTERNAL;
+
+  // 1) condition expr must be Boolean
+  ExprNode* cond = stmt->data.stmt_while.condition;
+  ErrorCode err = expression_semantic(cond, table);
+  if (err != ERR_OK) return ERR_INTERNAL;
+  if (cond->type != TYPE_BOOLEAN) return ERR_TYPE;
+
+  // 2) analyze body block
+  err = symtable_scope_push(table);
+  if (err != ERR_OK) return err;
+  BlockResult res = {0};  // doesnt propagate out, but NULL would currently cause ERR_INTERNAL
+  err = analyze_block(stmt->data.stmt_while.body, table, &res);
+  ErrorCode pop_err = symtable_scope_pop(table);
+  if (err != ERR_OK) return err;
+  if (pop_err != ERR_OK) return err;
+  return ERR_OK;
+}
+
 // TODO: static
 ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
   if (!block || block->statement_count <= 0 || !table || !block_res) return ERR_INTERNAL;
 
   BlockResult stmt_res = {0};
 
+  // analyze each statement top to bottom
+  // doesnt stop at STMT_RETURN, because even unreachable code has to be validated
   for (int i = 0; i < block->statement_count; i++) {
     StmtNode* stmt = block->statements[i];
     if (!stmt) return ERR_INTERNAL;
@@ -355,7 +419,7 @@ ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
         err = analyze_stmt_if(stmt, table, &stmt_res);
         break;
       case STMT_WHILE:
-        //TODO
+        err = analyze_stmt_while(stmt, table);
         break;
       case STMT_FOR:
         //TODO
