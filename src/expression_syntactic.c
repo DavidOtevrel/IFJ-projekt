@@ -221,7 +221,7 @@ static ErrorCode stack_insert_handle(Stack* stack) {
  * @param[in] stack stack to test
  * @return true if the stack is empty, false if not
  */
-static bool stack_is_empty(Stack* stack) { return (stack->top == NULL); }
+static bool stack_is_empty(const Stack* stack) { return (stack->top == NULL); }
 
 /**
  * @brief removes all elements from the stack
