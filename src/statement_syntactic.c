@@ -113,16 +113,11 @@ static ErrorCode check_block_start(Parser *p, int open_line) {
   return ERR_OK;
 }
 
-/** @brief Frees an array of parameter lists, NULL is allowed. */
-static void free_param_lists(ParamList *lists, int count) {
-  if (lists == NULL) {
-    return;
-  }
-  for (int i = 0; i < count; i++) {
-    ast_paramlist_destroy(&lists[i]);
-  }
-  free(lists);
-}
+/* FORWARD DECLARATIONS */
+
+static ErrorCode parse_block(Parser *p, Block **out);
+static ErrorCode parse_stmt_list(Parser *p, Block *block);
+static ErrorCode parse_rhs(Parser *p, ExprNode **out);
 
 /* RULES */
 
@@ -226,19 +221,94 @@ static ErrorCode parse_ret_type(Parser *p, DataType *out) {
 /**
  * @brief func_body -> block | rhs (rules 31, 32)
  *
- * TODO: stub, the body is not parsed yet.
+ * If the next token is TOKEN_INDENT, parses an indented block.
+ * Otherwise parses an expression (rhs) and wraps it in a single-statement
+ * STMT_EXPR block.
+ *
+ * @param[in,out] p parser
+ * @param[out] out parsed function body
+ *
+ * @return ERR_OK, ERR_SYNTAX or ERR_INTERNAL
  */
 static ErrorCode parse_func_body(Parser *p, Block **out) {
-  (void)out;
-  Token t = peek_token(p->input, p->rule);
-  int line = t.line;
-  free_token(&t);
-  return syntax_error(line, "function body is not implemented yet (rules 31, 32)");
+  if (out == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  *out = NULL;
+
+  // Rule 31: func_body -> block
+  if (peek_type(p) == TOKEN_INDENT) {
+    return parse_block(p, out);
+  }
+
+  // Rule 32: func_body -> rhs
+  ExprNode *expr = NULL;
+  ErrorCode err = parse_rhs(p, &expr);
+
+  if (err != ERR_OK) {
+    return err;
+  }
+
+  if (expr == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  int line = expr->line;
+
+  Block *block = NULL;
+  err = ast_block_create(&block);
+
+  if (err != ERR_OK) {
+    ast_expr_destroy(expr);
+    return err;
+  }
+
+  StmtNode *stmt = NULL;
+  err = ast_stmt_create_expr(expr, line, &stmt);
+
+  if (err != ERR_OK) {
+    ast_expr_destroy(expr);
+    ast_block_destroy(block);
+    return err;
+  }
+
+  // The statement now owns the expression.
+  expr = NULL;
+
+  err = ast_block_add(block, stmt);
+
+  if (err != ERR_OK) {
+    ast_stmt_destroy(stmt);
+    ast_block_destroy(block);
+    return err;
+  }
+
+  // The block now owns the statement.
+  stmt = NULL;
+
+  *out = block;
+  return ERR_OK;
+}
+
+/* BLOCK RULES */
+
+/** @brief block -> INDENT stmt_list DEDENT (rule 33) */
+static ErrorCode parse_block(Parser *p, Block **out) {
+  // implementation of parse_block goes here
+}
+
+/** @brief stmt_list -> stmt_line stmt_list2 (rules 34-36) */
+static ErrorCode parse_stmt_list(Parser *p, Block *block) {
+  // implementation of parse_stmt_list goes here
 }
 
 /**
  * @brief def_item -> main_opt KW_DEF IDENTIFIER param_lists ret_type ASSIGN^B func_body
  *        (rules 12-16)
+ *
+ * The FuncDef is created right after the name and filled while parsing, so on any error a single
+ * ast_func_destroy() frees everything built so far (the parameter lists and the body included).
  *
  * @param[in,out] p parser
  * @param[in] receiver receiver of an extension method, NULL for a regular function
@@ -251,13 +321,8 @@ static ErrorCode parse_def_item(Parser *p, const Param *receiver, Program *progr
   Token def;
   Token name;
   Token assign;
-  ParamList *param_lists = NULL;
-  int param_list_count = 0;
-  DataType return_type = TYPE_UNKNOWN;
-  Block *body = NULL;
   FuncDef *func = NULL;
   ErrorCode err;
-  memset(&name, 0, sizeof name);
 
   if (peek_type(p) == TOKEN_AT_MAIN) {  // rule 13: AT_MAIN^O
     Token at_main = take(p, EOL_OPTIONAL);
@@ -273,18 +338,27 @@ static ErrorCode parse_def_item(Parser *p, const Param *receiver, Program *progr
   free_token(&def);
 
   err = expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "function name expected", &name);
+  if (err != ERR_OK) {
+    return err;
+  }
+  err = ast_func_create(name.str, is_main, receiver, NULL, 0, TYPE_UNKNOWN, NULL, line, &func);
+  free_token(&name);
+  if (err != ERR_OK) {
+    return err;
+  }
+
   while (err == ERR_OK && peek_type(p) == TOKEN_LPAR) {  // rules 15, 16
     ParamList list;
     err = parse_param_list(p, &list);
     if (err == ERR_OK) {
-      err = ast_paramlists_add(&param_lists, &param_list_count, list);
+      err = ast_paramlists_add(&func->param_lists, &func->param_list_count, list);
       if (err != ERR_OK) {
         ast_paramlist_destroy(&list);
       }
     }
   }
   if (err == ERR_OK) {
-    err = parse_ret_type(p, &return_type);
+    err = parse_ret_type(p, &func->return_type);
   }
   if (err == ERR_OK) {
     err = expect(p, TOKEN_ASSIGN, EOL_OPTIONAL, "'=' expected", &assign);  // ASSIGN^B
@@ -295,25 +369,15 @@ static ErrorCode parse_def_item(Parser *p, const Param *receiver, Program *progr
     err = check_block_start(p, assign_line);
   }
   if (err == ERR_OK) {
-    err = parse_func_body(p, &body);
+    err = parse_func_body(p, &func->body);
   }
   if (err == ERR_OK) {
-    err = ast_func_create(name.str, is_main, receiver, param_lists, param_list_count, return_type,
-                          body, line, &func);
-  }
-  if (err == ERR_OK) {  // the parameter lists and the body belong to the function now
-    param_lists = NULL;
-    param_list_count = 0;
-    body = NULL;
     err = ast_program_add_func(program, func);
-    if (err != ERR_OK) {
-      ast_func_destroy(func);
-    }
   }
 
-  free_token(&name);
-  free_param_lists(param_lists, param_list_count);
-  ast_block_destroy(body);
+  if (err != ERR_OK) {
+    ast_func_destroy(func);  // frees the name, the parameter lists and the body
+  }
   return err;
 }
 
