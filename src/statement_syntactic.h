@@ -1,6 +1,6 @@
 /**
  * IFJ26
- * @file LLparser.h
+ * @file statement_syntactic.h
  *
  * @brief public entry point of the recursive descent (LL) parser
  * @author Johana Zatloukalova (xzatloj00)
@@ -29,4 +29,4 @@
  */
 ErrorCode llparser_parse(FILE* input, Program** program);
 
-#endif  // LL_PARSER_H
+#endif  // STATEMENT_SYNTACTIC_H
