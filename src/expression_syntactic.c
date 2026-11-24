@@ -162,24 +162,6 @@ static void stack_pop(Stack* stack) {
 }
 
 /**
- * @brief copies the element on the top, the stack is left unchanged
- *
- * the pointer to the next element of the copy is invalid and set to NULL
- *
- * @param[in] stack stack to read from
- * @param[out] top_elem copy of the element on the top
- * @return ERR_OK on success, ERR_INTERNAL if the stack is empty
- */
-static ErrorCode stack_top(Stack* stack, StackElem* top_elem) {
-  if (stack->top == NULL) {
-    return ERR_INTERNAL;
-  }
-  *top_elem = *(stack->top);  // dereference
-  top_elem->next = NULL;
-  return ERR_OK;
-}
-
-/**
  * @brief copies the terminal element closest to the top, the stack is left unchanged
  *
  * the pointer to the next element of the copy is invalid and set to NULL

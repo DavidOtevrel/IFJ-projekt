@@ -80,33 +80,11 @@ TEST_F(StackTest, InitCreatesEmptyStack) {
   EXPECT_EQ(stack.top, nullptr);
 }
 
-// push / top / pop
+// push / pop
 
 TEST_F(StackTest, PushMakesStackNonEmpty) {
   ASSERT_EQ(stack_push(&stack, make_terminal(TCLASS_ID, "x", 1)), ERR_OK);
   EXPECT_FALSE(stack_is_empty(&stack));
-}
-
-TEST_F(StackTest, TopOnEmptyStackFails) {
-  StackElem top;
-  EXPECT_EQ(stack_top(&stack, &top), ERR_INTERNAL);
-}
-
-TEST_F(StackTest, TopReturnsCopyOfLastPushedAndKeepsStack) {
-  ASSERT_EQ(stack_push(&stack, make_terminal(TCLASS_ID, "a", 1)), ERR_OK);
-  ASSERT_EQ(stack_push(&stack, make_terminal(TCLASS_ADD_SUB, "+", 2)), ERR_OK);
-
-  StackElem top;
-  ASSERT_EQ(stack_top(&stack, &top), ERR_OK);
-  EXPECT_EQ(top.kind, ELEM_TERMINAL);
-  EXPECT_EQ(top.data.elem_terminal.terminal_class, TCLASS_ADD_SUB);
-  EXPECT_EQ(top.data.elem_terminal.token.line, 2);
-  EXPECT_STREQ(top.data.elem_terminal.token.str, "+");
-  EXPECT_EQ(top.next, nullptr);  // kopie nema platny next
-
-  // zasobnik se nezmenil (kopii NEuvolnujeme, str patri prvku na zasobniku)
-  EXPECT_EQ(stack.top->data.elem_terminal.token.str, top.data.elem_terminal.token.str);
-  EXPECT_NE(stack.top->next, nullptr);
 }
 
 TEST_F(StackTest, PopRemovesTopElement) {
@@ -115,9 +93,8 @@ TEST_F(StackTest, PopRemovesTopElement) {
 
   stack_pop(&stack);
 
-  StackElem top;
-  ASSERT_EQ(stack_top(&stack, &top), ERR_OK);
-  EXPECT_STREQ(top.data.elem_terminal.token.str, "a");
+  ASSERT_NE(stack.top, nullptr);
+  EXPECT_STREQ(stack.top->data.elem_terminal.token.str, "a");
 }
 
 TEST_F(StackTest, PopOnEmptyStackDoesNothing) {
@@ -249,7 +226,6 @@ TEST_F(StackTest, StackIsReusableAfterClear) {
   stack_clear(&stack);
 
   ASSERT_EQ(stack_push(&stack, make_terminal(TCLASS_ID, "x", 1)), ERR_OK);
-  StackElem top;
-  ASSERT_EQ(stack_top(&stack, &top), ERR_OK);
-  EXPECT_EQ(top.kind, ELEM_TERMINAL);
+  ASSERT_NE(stack.top, nullptr);
+  EXPECT_EQ(stack.top->kind, ELEM_TERMINAL);
 }
