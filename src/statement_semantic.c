@@ -24,7 +24,8 @@ typedef struct BlockResult {
 ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   (void)expr_node;
   (void)table;
-  return ERR_OK;
+  volatile ErrorCode res = ERR_OK;
+  return res;
 }
 
 /**
@@ -35,8 +36,10 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
  *          ERR_TYPE if types are incompatible
  *          ERR_INTERNAL on alloc error
 */
-static ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type) {
+// TODO: static
+ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type) {
   if (!expr || !(*expr)) return ERR_INTERNAL;
+  if (expected_type == TYPE_UNKNOWN || expected_type == TYPE_ANY) return ERR_INTERNAL;
 
   DataType expr_type = (*expr)->type;
   if (expr_type == TYPE_UNKNOWN || expr_type == TYPE_ANY) return ERR_INTERNAL;
@@ -61,7 +64,8 @@ static ErrorCode check_convert_expr_type(ExprNode** expr, DataType expected_type
  *          ERR_TYPE if @main explicitly returns non-Unit,
  *          ERR_INTERNAL if passed func_node is not @main
  */
-static ErrorCode validate_main_signature(const FuncDef* func_node) {
+// TODO: static
+ErrorCode validate_main_signature(const FuncDef* func_node) {
   if (!func_node || !func_node->is_main) return ERR_INTERNAL;
 
   // @main cannot be an extension method
@@ -90,7 +94,8 @@ static ErrorCode validate_main_signature(const FuncDef* func_node) {
  *          ERR_ARGS if @main has any parameters or is an ext method
  *          ERR_INTERNAL on alloc failure, invalid args
  */
-static ErrorCode pass_register_functions(Program* program, SymTable* table) {
+// TODO: static
+ErrorCode pass_register_functions(Program* program, SymTable* table) {
   if (!program || !table) return ERR_INTERNAL;
   bool main_found = false;
 
@@ -136,12 +141,15 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
 }
 
 // forward declaration for recursion
-static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res);
+// TODO: static
+ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res);
 
 /**
  * @brief analyzes variable definition statement: 'var/val name[: type] = init'
  */
-static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
+// TODO: static
+ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
+  if (!stmt || !table) return ERR_INTERNAL;
   if (!stmt->data.stmt_var_def.name || !stmt->data.stmt_var_def.init) return ERR_INTERNAL;
 
   // 1) send RHS to expression_semantic
@@ -178,7 +186,9 @@ static ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
 /**
  * @brief analyzes variable assignment statement 'name = value'
  */
-static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
+// TODO: static
+ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
+  if (!stmt || !table) return ERR_INTERNAL;
   if (!stmt->data.stmt_assign.name || !stmt->data.stmt_assign.value) return ERR_INTERNAL;
 
   // 1) check if name name is defined
@@ -205,16 +215,18 @@ static ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
 /**
  * @brief analyzes return statement 'return value'
  */
-static ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
+// TODO: static
+ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
+  if (!stmt || !table || stmt->kind != STMT_RETURN) return ERR_INTERNAL;
   Symbol* current_func = symtable_current_func(table);
   if (!current_func) return ERR_INTERNAL;
 
-  FuncData* fdata = &current_func->data.func;
+  const FuncData* fdata = &current_func->data.func;
 
   // 1) return can appear only in functions that have an explicit return type
   if (!fdata->return_explicit) return ERR_TYPE;
 
-  ExprNode* value = stmt->data.stmt_return.value;
+  const ExprNode* value = stmt->data.stmt_return.value;
 
   // 2) standalone return can only be used in func that returns Unit
   if (value == NULL) {
@@ -237,9 +249,71 @@ static ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
 }
 
 /**
+ * @brief helper that evaluates if a single branch of STMT_IF ends with Unit (for spec 2.3)
+ * ends_with_if == false => last statement in branch must be Unit
+ * ends_with_if == true => all of the nested STMT_IF's branches must end with Unit
+ */
+// TODO: static
+bool branch_ends_with_unit(const BlockResult* branch_res) {
+  if (!branch_res) return false;
+  // STMT_IF itself is type Unit, so all_branches_unit must be checked instead
+  return branch_res->ends_with_if ? branch_res->all_branches_unit : (branch_res->type == TYPE_UNIT);
+}
+
+/**
+ * @brief analyzes if statement
+ * 'if condition then
+ *    then_block
+ * else
+ *    else_block'
+ */
+// TODO: static
+ErrorCode analyze_stmt_if(StmtNode* stmt, SymTable* table, BlockResult* if_res) {
+  if (!stmt || !table || !if_res) return ERR_INTERNAL;
+  if (!stmt->data.stmt_if.condition || !stmt->data.stmt_if.then_block) return ERR_INTERNAL;
+
+  // 1) condition expression must be Boolean
+  ErrorCode err = expression_semantic(stmt->data.stmt_if.condition, table);
+  if (err != ERR_OK) return err;
+  if (stmt->data.stmt_if.condition->type != TYPE_BOOLEAN) return ERR_TYPE;
+
+  // 2) analyze then block in it's own scope
+  err = symtable_scope_push(table);
+  if (err != ERR_OK) return err;
+
+  BlockResult then_res = {0};
+  err = analyze_block(stmt->data.stmt_if.then_block, table, &then_res);
+  ErrorCode pop_err = symtable_scope_pop(table);
+  if (err != ERR_OK) return err;
+  if (pop_err != ERR_OK) return pop_err;
+
+  // 3) analyze else block
+  BlockResult else_res = {0};
+  if (stmt->data.stmt_if.else_block != NULL) {
+    // if else is present, analyze block in it's own scope
+    err = symtable_scope_push(table);
+    if (err != ERR_OK) return err;
+    err = analyze_block(stmt->data.stmt_if.else_block, table, &else_res);
+    pop_err = symtable_scope_pop(table);
+    if (err != ERR_OK) return err;
+    if (pop_err != ERR_OK) return pop_err;
+  } else {
+    // if else is ommited, evaluate branch as Unit (Boolthen)
+    else_res.type = TYPE_UNIT;
+  }
+
+  if_res->type = TYPE_UNIT;
+  if_res->ends_with_return = then_res.ends_with_return && else_res.ends_with_return;
+  if_res->ends_with_if = true;
+  if_res->all_branches_unit = branch_ends_with_unit(&then_res) && branch_ends_with_unit(&else_res);
+  return ERR_OK;
+}
+
+/**
  * @brief recursive function for analyzing blocks
  */
-static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
+// TODO: static
+ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
   if (!block || block->statement_count <= 0 || !table || !block_res) return ERR_INTERNAL;
 
   BlockResult stmt_res = {0};
@@ -251,7 +325,7 @@ static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block
     ErrorCode err = ERR_OK;
     stmt_res = (BlockResult){.type = TYPE_UNIT,
                              .ends_with_return = false,
-                             .ends_with_return = false,
+                             .ends_with_if = false,
                              .all_branches_unit = false};
 
     switch (stmt->kind) {
@@ -278,7 +352,7 @@ static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block
         stmt_res.ends_with_return = true;
         break;
       case STMT_IF:
-        //TODO
+        err = analyze_stmt_if(stmt, table, &stmt_res);
         break;
       case STMT_WHILE:
         //TODO
@@ -304,7 +378,8 @@ static ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block
  *          ERR_TYPE if incompatible
  *          ERR_INTERNAL on invalid args
  */
-static ErrorCode resolve_func_return(FuncDef* func_node, BlockResult* body_res) {
+// TODO: static
+ErrorCode resolve_func_return(FuncDef* func_node, const BlockResult* body_res) {
   if (!func_node || !func_node->sym || !func_node->body || func_node->body->statement_count <= 0 ||
       !body_res) {
     return ERR_INTERNAL;
@@ -367,7 +442,8 @@ static ErrorCode resolve_func_return(FuncDef* func_node, BlockResult* body_res) 
  * @param[in] func_node function header AST node
  * @param[in] table symbol table
  */
-static ErrorCode analyze_func(FuncDef* func_node, SymTable* table) {
+// TODO: static
+ErrorCode analyze_func(FuncDef* func_node, SymTable* table) {
   if (!func_node || !table || !func_node->sym || !func_node->body) return ERR_INTERNAL;
   FuncData* fdata = &func_node->sym->data.func;
 
@@ -414,7 +490,8 @@ ErrorCode sem_resolve_func(Symbol* func_sym, SymTable* symtable) {
  * @param[in] table symbol table
  * @return ERR_OK if all function bodies are semantically valid
  */
-static ErrorCode pass_analyze_bodies(Program* program, SymTable* table) {
+// TODO: static
+ErrorCode pass_analyze_bodies(Program* program, SymTable* table) {
   if (!program || !table) return ERR_INTERNAL;
   for (int i = 0; i < program->function_count; i++) {
     ErrorCode err = analyze_func(program->functions[i], table);
