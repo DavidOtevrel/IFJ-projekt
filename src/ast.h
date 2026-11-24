@@ -90,6 +90,7 @@ typedef struct ExprNode ExprNode;  // pro ukazatele v uzlu na dalsi uzly
 typedef struct ArgList {
   ExprNode** arguments;  // pole ukazatelu na argumenty
   int argument_count;    // pocet argumentu
+  int argument_capacity;
 } ArgList;
 
 /** @brief an expression node */
@@ -167,6 +168,7 @@ typedef struct StmtNode StmtNode;  // for pointers to other nodes in a block
 typedef struct Block {
   StmtNode** statements;  // array of pointers to the statements
   int statement_count;    // number of statements
+  int statement_capacity;
 } Block;
 
 /** @brief a statement node */
@@ -244,6 +246,7 @@ typedef struct FuncDef {
 typedef struct Program {
   FuncDef** functions;  // array of pointers to the functions (including extension methods)
   int function_count;   // number of functions
+  int function_capacity;
 } Program;
 
 // Functions
@@ -409,8 +412,8 @@ ErrorCode ast_expr_create_interp_string(ExprNode** parts, int part_count, int li
  * @param[out] stmt_node pointer to the new node
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType type,
-                                  ExprNode* init, int line, StmtNode** stmt_node);
+ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType type, ExprNode* init,
+                                  int line, StmtNode** stmt_node);
 
 /**
  * @brief creates an assignment node "id = expression"
@@ -421,8 +424,7 @@ ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType ty
  * @param[out] stmt_node pointer to the new node
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line,
-                                 StmtNode** stmt_node);
+ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line, StmtNode** stmt_node);
 
 /**
  * @brief creates an expression statement node (also a standalone function call)
@@ -617,6 +619,18 @@ void ast_expr_destroy(ExprNode* expr_node);
 void ast_stmt_destroy(StmtNode* stmt_node);
 
 /**
+ * @brief frees the contents of an argument list and zeroes it
+ * 
+ * @param[in] arg_list argument list
+ */
+void ast_arglist_destroy(ArgList* arg_list);
+
+/**
+ * @brief frees each argument list, and the structure itself
+ */
+void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
+
+/**
  * @brief frees the block including all its statements
  *
  * @param[in] block block, NULL is allowed
@@ -629,6 +643,11 @@ void ast_block_destroy(Block* block);
  * @param[in] param_list parameter list, NULL is allowed
  */
 void ast_paramlist_destroy(ParamList* param_list);
+
+/**
+ * @brief frees each parameter list, and the structure itself
+ */
+void ast_paramlists_destroy(ParamList* param_lists, int param_list_count);
 
 /**
  * @brief frees the function definition including its body and its own copy of the receiver name
