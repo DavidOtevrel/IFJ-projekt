@@ -5,8 +5,8 @@
  * @brief public entry point of the recursive descent (LL) parser
  * @author Johana Zatloukalova (xzatloj00)
  */
-#ifndef LL_PARSER_H
-#define LL_PARSER_H
+#ifndef STATEMENT_SYNTACTIC_H
+#define STATEMENT_SYNTACTIC_H
 
 #include <stdio.h>
 
@@ -16,7 +16,7 @@
 /**
  * @brief parses the whole program (rule 1: program -> prolog top_list EOF)
  *
- * the other nonterminals are static functions in ll_parser.c;
+ * the other nonterminals are static functions in statement_syntactic.c;
  * expressions are parsed by expression_syntactic() from expression_syntactic.h
  *
  * @param[in] input source file opened for reading
