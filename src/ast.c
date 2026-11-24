@@ -179,3 +179,85 @@ void ast_expr_destroy(ExprNode* expr_node) {
 
   free(expr_node);
 }
+
+// Statement node creation functions
+
+ErrorCode ast_program_create(Program** program) {
+  if (!program) return ERR_INTERNAL;
+
+  Program* new_program = malloc(sizeof(Program));
+  if (!new_program) return ERR_INTERNAL;
+
+  new_program->functions = NULL;  // alloced during first program_add_func()
+  new_program->function_count = 0;
+  new_program->function_capacity = 0;
+
+  *program = new_program;
+  return ERR_OK;
+}
+
+void ast_program_destroy(Program* program) {
+  if (!program) return ERR_INTERNAL;
+
+  for (int i = 0; i < program->function_count; i++) {
+    ast_func_destroy(program->functions[i]);
+  }
+  free(program->functions);
+  free(program);
+}
+
+ErrorCode ast_block_create(Block** block) {
+  if (!block) return ERR_INTERNAL;
+
+  Block* new_block = malloc(sizeof(Block));
+  if (!new_block) return ERR_INTERNAL;
+
+  new_block->statements = NULL;
+  new_block->statement_count = 0;
+  new_block->statement_capacity = 0;
+
+  *block = new_block;
+  return ERR_OK;
+}
+
+ErrorCode ast_block_add(Block* block, StmtNode* stmt_node) {
+  if (!block || !stmt_node) return ERR_INTERNAL;
+
+  if (block->statement_count >= block->statement_capacity) {
+    size_t new_cap = block->statement_capacity == 0 ? 4 : block->statement_capacity * 2;
+    Block* tmp = realloc(block->statements, new_cap * sizeof(StmtNode));
+    if (!tmp) return ERR_INTERNAL;
+    block->statements = tmp;
+    block->statement_capacity = new_cap;
+  }
+
+  block->statements[block->statement_count++] = stmt_node;
+  return ERR_OK;
+}
+
+void ast_block_destroy(Block* block) {
+  if (!block) return ERR_INTERNAL;
+
+  for (int i = 0; i < block->statement_count; i++) {
+    ast_stmt_destroy(block->statements[i]);
+  }
+
+  free(block->statements);
+  free(block);
+}
+
+ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType type, ExprNode* init,
+                                  int line, StmtNode** stmt_node);
+
+ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line, StmtNode** stmt_node);
+
+ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node);
+
+ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node);
+
+ErrorCode ast_stmt_create_if(ExprNode* condition, Block* then_block, Block* else_block, int line,
+                             StmtNode** stmt_node);
+
+ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, StmtNode** stmt_node);
+
+ErrorCode ast_program_add_func(Program* program, FuncDef* func);
