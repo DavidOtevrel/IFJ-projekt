@@ -357,7 +357,7 @@ ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node) {
 
   StmtNode* new_stmt = malloc(sizeof(StmtNode));
   if (!new_stmt) return ERR_INTERNAL;
-  new_stmt->kind = STMT_ASSIGN;
+  new_stmt->kind = STMT_EXPR;
   new_stmt->line = line;
 
   new_stmt->data.stmt_expr.expr = expr;
@@ -366,7 +366,7 @@ ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node) {
 }
 
 ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node) {
-  if (!value || !stmt_node) return ERR_INTERNAL;
+  if (!stmt_node) return ERR_INTERNAL;
 
   StmtNode* new_stmt = malloc(sizeof(StmtNode));
   if (!new_stmt) return ERR_INTERNAL;
@@ -379,8 +379,33 @@ ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node
 }
 
 ErrorCode ast_stmt_create_if(ExprNode* condition, Block* then_block, Block* else_block, int line,
-                             StmtNode** stmt_node);
+                             StmtNode** stmt_node) {
+  if (!condition || !then_block || !stmt_node) return ERR_INTERNAL;
 
-ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, StmtNode** stmt_node);
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_IF;
+  new_stmt->line = line;
+
+  new_stmt->data.stmt_if.condition = condition;
+  new_stmt->data.stmt_if.then_block = then_block;
+  new_stmt->data.stmt_if.else_block = else_block;
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
+
+ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, StmtNode** stmt_node) {
+  if (!condition || !body || !stmt_node) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_WHILE;
+  new_stmt->line = line;
+
+  new_stmt->data.stmt_while.condition = condition;
+  new_stmt->data.stmt_while.body = body;
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
 
 ErrorCode ast_program_add_func(Program* program, FuncDef* func);
