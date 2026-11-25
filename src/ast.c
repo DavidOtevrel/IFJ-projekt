@@ -196,6 +196,21 @@ ErrorCode ast_program_create(Program** program) {
   return ERR_OK;
 }
 
+ErrorCode ast_program_add_func(Program* program, FuncDef* func) {
+  if (!program || !func) return ERR_INTERNAL;
+
+  if (program->function_count >= program->function_capacity) {
+    size_t new_cap = program->function_count == 0 ? 4 : program->function_capacity * 2;
+    FuncDef** tmp = realloc(program->functions, new_cap * sizeof(FuncDef*));
+    if (!tmp) return ERR_INTERNAL;
+    program->functions = tmp;
+    program->function_capacity = new_cap;
+  }
+
+  program->functions[program->function_count++] = func;
+  return ERR_OK;
+}
+
 void ast_program_destroy(Program* program) {
   if (!program) return;
 
@@ -407,5 +422,3 @@ ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, Stmt
   *stmt_node = new_stmt;
   return ERR_OK;
 }
-
-ErrorCode ast_program_add_func(Program* program, FuncDef* func);
