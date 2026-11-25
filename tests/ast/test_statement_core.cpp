@@ -2,10 +2,11 @@
  * IFJ26
  * @file test_statement_core.cpp
  *
- * @brief GoogleTest unit tests of statement, block, function, and program AST functions
+ * @brief GoogleTest unit tests of statement, block, paramlist, function, and program AST functions
  */
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -98,6 +99,59 @@ class GuardArray {
   int count_ = 0;
 };
 
+/** @brief owns a single ParamList value until moved into a ParamList array */
+class ParamListGuard {
+ public:
+  ParamListGuard() : list_{nullptr, 0, 0} {}
+  ~ParamListGuard() { ast_paramlist_destroy(&list_); }
+
+  ParamListGuard(const ParamListGuard&) = delete;
+  ParamListGuard& operator=(const ParamListGuard&) = delete;
+
+  ParamList* get() { return &list_; }
+  const ParamList* get() const { return &list_; }
+  ParamList value() const { return list_; }
+
+  void release() {
+    list_.params = nullptr;
+    list_.param_capacity = 0;
+    list_.param_count = 0;
+  }
+
+ private:
+  ParamList list_;
+};
+
+/** @brief owns a dynamic array of ParamList values until transferred to a FuncDef */
+class ParamListsGuard {
+ public:
+  ParamListsGuard() = default;
+  ~ParamListsGuard() { ast_paramlists_destroy(lists_, count_); }
+
+  ParamListsGuard(const ParamListsGuard&) = delete;
+  ParamListsGuard& operator=(const ParamListsGuard&) = delete;
+
+  ParamList* get() const { return lists_; }
+  ParamList** lists_ptr() { return &lists_; }
+  int capacity() const { return capacity_; }
+  int* capacity_ptr() { return &capacity_; }
+  int count() const { return count_; }
+  int* count_ptr() { return &count_; }
+
+  ParamList* release() {
+    ParamList* raw = lists_;
+    lists_ = nullptr;
+    capacity_ = 0;
+    count_ = 0;
+    return raw;
+  }
+
+ private:
+  ParamList* lists_ = nullptr;
+  int capacity_ = 0;
+  int count_ = 0;
+};
+
 // Expression construction helpers (already unit-tested in test_expression_core.cpp)
 
 static ExprPtr make_int(long long value, int line = 1) {
@@ -155,7 +209,7 @@ static ExprPtr make_condition(const char* var_name, Operator op, long long rhs, 
   return make_binary(op, make_variable(var_name, line), make_int(rhs, line), line);
 }
 
-// Statement, block, function, and program factory helpers
+// Statement, block, paramlist, function, and program factory helpers
 
 static BlockPtr make_block() {
   Block* block = nullptr;
@@ -242,6 +296,19 @@ static StmtPtr make_while(ExprPtr condition, BlockPtr body, int line = 1) {
   return StmtPtr(node);
 }
 
+static void add_param(ParamListGuard& list, const char* name, DataType type) {
+  EXPECT_EQ(ERR_OK, ast_paramlist_add(list.get(), name, type));
+}
+
+static void add_param_list(ParamListsGuard& lists, ParamListGuard& list) {
+  ErrorCode err =
+      ast_paramlists_add(lists.lists_ptr(), lists.capacity_ptr(), lists.count_ptr(), list.value());
+  EXPECT_EQ(ERR_OK, err);
+  if (err == ERR_OK) {
+    list.release();
+  }
+}
+
 static FuncPtr make_func(const char* name, bool is_main, const Param* receiver,
                          DataType return_type, BlockPtr body, int line = 1) {
   FuncDef* func = nullptr;
@@ -249,6 +316,20 @@ static FuncPtr make_func(const char* name, bool is_main, const Param* receiver,
       ast_func_create(name, is_main, receiver, nullptr, 0, return_type, body.get(), line, &func);
   EXPECT_EQ(ERR_OK, err);
   if (err == ERR_OK) {
+    body.release();
+  }
+  return FuncPtr(func);
+}
+
+static FuncPtr make_func_with_params(const char* name, bool is_main, const Param* receiver,
+                                     ParamListsGuard& param_lists, DataType return_type,
+                                     BlockPtr body, int line = 1) {
+  FuncDef* func = nullptr;
+  ErrorCode err = ast_func_create(name, is_main, receiver, param_lists.get(), param_lists.count(),
+                                  return_type, body.get(), line, &func);
+  EXPECT_EQ(ERR_OK, err);
+  if (err == ERR_OK) {
+    param_lists.release();
     body.release();
   }
   return FuncPtr(func);
@@ -718,7 +799,138 @@ TEST(AstBlock, NestedBlocksInsideControlFlow) {
 }
 
 // ============================================================================
-// Functions (parameterless)
+// Parameter lists (ParamList & ParamList arrays)
+// ============================================================================
+
+TEST(AstParamList, AddSingleParameter) {
+  ParamListGuard list;
+
+  ASSERT_EQ(ERR_OK, ast_paramlist_add(list.get(), "count", TYPE_INT));
+
+  ASSERT_EQ(1u, list.get()->param_count);
+  EXPECT_GE(list.get()->param_capacity, 1u);
+  ASSERT_NE(nullptr, list.get()->params);
+  EXPECT_STREQ("count", list.get()->params[0].name);
+  EXPECT_EQ(TYPE_INT, list.get()->params[0].type);
+}
+
+TEST(AstParamList, NameIsCopiedNotShared) {
+  std::string source = "amount";
+  ParamListGuard list;
+
+  ASSERT_EQ(ERR_OK, ast_paramlist_add(list.get(), source.c_str(), TYPE_DOUBLE));
+  source[0] = 'X';
+
+  ASSERT_EQ(1u, list.get()->param_count);
+  EXPECT_NE(source.c_str(), list.get()->params[0].name);
+  EXPECT_STREQ("amount", list.get()->params[0].name);
+}
+
+TEST(AstParamList, AddManyParametersGrowsCapacityAndPreservesOrder) {
+  const DataType types[] = {TYPE_INT, TYPE_DOUBLE, TYPE_STRING, TYPE_UNIT, TYPE_BOOLEAN, TYPE_ANY};
+  constexpr size_t kTypeCount = sizeof(types) / sizeof(types[0]);
+  constexpr size_t kParamCount = 24;
+
+  ParamListGuard list;
+  for (size_t i = 0; i < kParamCount; ++i) {
+    std::string name = "p_" + std::to_string(i);
+    ASSERT_EQ(ERR_OK, ast_paramlist_add(list.get(), name.c_str(), types[i % kTypeCount]));
+  }
+
+  ASSERT_EQ(kParamCount, list.get()->param_count);
+  EXPECT_GE(list.get()->param_capacity, kParamCount);
+
+  for (size_t i = 0; i < kParamCount; ++i) {
+    EXPECT_EQ("p_" + std::to_string(i), std::string(list.get()->params[i].name));
+    EXPECT_EQ(types[i % kTypeCount], list.get()->params[i].type);
+  }
+}
+
+TEST(AstParamList, DestroyFreesContentsAndZeroesStruct) {
+  ParamList list = {nullptr, 0, 0};
+  ASSERT_EQ(ERR_OK, ast_paramlist_add(&list, "a", TYPE_INT));
+  ASSERT_EQ(ERR_OK, ast_paramlist_add(&list, "b", TYPE_STRING));
+
+  ast_paramlist_destroy(&list);
+
+  EXPECT_EQ(nullptr, list.params);
+  EXPECT_EQ(0u, list.param_count);
+  EXPECT_EQ(0u, list.param_capacity);
+
+  // Destroying an already-zeroed ParamList again is safe.
+  ast_paramlist_destroy(&list);
+  EXPECT_EQ(nullptr, list.params);
+  EXPECT_EQ(0u, list.param_count);
+  EXPECT_EQ(0u, list.param_capacity);
+}
+
+TEST(AstParamLists, AddEmptyAndPopulatedLists) {
+  ParamListsGuard lists;
+
+  // First list: empty "()"
+  ParamListGuard empty_list;
+  ASSERT_EQ(ERR_OK, ast_paramlists_add(lists.lists_ptr(), lists.capacity_ptr(), lists.count_ptr(),
+                                       empty_list.value()));
+  empty_list.release();
+
+  // Second list: "(x: Int, label: String)"
+  ParamListGuard second_list;
+  add_param(second_list, "x", TYPE_INT);
+  add_param(second_list, "label", TYPE_STRING);
+  ASSERT_EQ(ERR_OK, ast_paramlists_add(lists.lists_ptr(), lists.capacity_ptr(), lists.count_ptr(),
+                                       second_list.value()));
+  second_list.release();
+
+  ASSERT_EQ(2, lists.count());
+  EXPECT_GE(lists.capacity(), 2);
+  ASSERT_NE(nullptr, lists.get());
+
+  EXPECT_EQ(0u, lists.get()[0].param_count);
+  ASSERT_EQ(2u, lists.get()[1].param_count);
+  EXPECT_STREQ("x", lists.get()[1].params[0].name);
+  EXPECT_EQ(TYPE_INT, lists.get()[1].params[0].type);
+  EXPECT_STREQ("label", lists.get()[1].params[1].name);
+  EXPECT_EQ(TYPE_STRING, lists.get()[1].params[1].type);
+}
+
+TEST(AstParamLists, AddManyListsGrowsCapacityAndPreservesOrder) {
+  constexpr int kListCount = 18;
+  ParamListsGuard lists;
+
+  for (int i = 0; i < kListCount; ++i) {
+    ParamListGuard current;
+    if ((i % 3) != 0) {
+      std::string p0 = "list" + std::to_string(i) + "_a";
+      add_param(current, p0.c_str(), TYPE_INT);
+      if ((i % 3) == 2) {
+        std::string p1 = "list" + std::to_string(i) + "_b";
+        add_param(current, p1.c_str(), TYPE_DOUBLE);
+      }
+    }
+    ASSERT_EQ(ERR_OK, ast_paramlists_add(lists.lists_ptr(), lists.capacity_ptr(), lists.count_ptr(),
+                                         current.value()));
+    current.release();
+  }
+
+  ASSERT_EQ(kListCount, lists.count());
+  EXPECT_GE(lists.capacity(), kListCount);
+
+  for (int i = 0; i < kListCount; ++i) {
+    size_t expected_params = static_cast<size_t>(i % 3);
+    ASSERT_EQ(expected_params, lists.get()[i].param_count);
+    if (expected_params >= 1u) {
+      EXPECT_EQ("list" + std::to_string(i) + "_a", std::string(lists.get()[i].params[0].name));
+      EXPECT_EQ(TYPE_INT, lists.get()[i].params[0].type);
+    }
+    if (expected_params == 2u) {
+      EXPECT_EQ("list" + std::to_string(i) + "_b", std::string(lists.get()[i].params[1].name));
+      EXPECT_EQ(TYPE_DOUBLE, lists.get()[i].params[1].type);
+    }
+  }
+}
+
+// ============================================================================
+// Functions
 // ============================================================================
 
 TEST(AstFunc, RegularFunctionWithExplicitReturnType) {
@@ -783,6 +995,80 @@ TEST(AstFunc, NameIsCopiedNotShared) {
   EXPECT_STREQ("compute", func->name);
 }
 
+TEST(AstFunc, FunctionWithSingleEmptyParameterList) {
+  ParamListsGuard param_lists;
+  ParamListGuard empty_list;
+  add_param_list(param_lists, empty_list);
+  ParamList* param_lists_raw = param_lists.get();
+
+  FuncPtr func =
+      make_func_with_params("ping", false, nullptr, param_lists, TYPE_UNIT, make_unit_block(2), 1);
+
+  EXPECT_EQ(param_lists_raw, func->param_lists);
+  ASSERT_EQ(1, func->param_list_count);
+  EXPECT_EQ(0u, func->param_lists[0].param_count);
+}
+
+TEST(AstFunc, FunctionWithSinglePopulatedParameterList) {
+  ParamListsGuard param_lists;
+  ParamListGuard list;
+  add_param(list, "a", TYPE_INT);
+  add_param(list, "b", TYPE_INT);
+  add_param_list(param_lists, list);
+  ParamList* param_lists_raw = param_lists.get();
+
+  BlockPtr body = make_block();
+  add_stmt(body.get(),
+           make_return(make_binary(OP_ADD, make_variable("a", 5), make_variable("b", 5), 5), 5));
+
+  FuncPtr func =
+      make_func_with_params("add", false, nullptr, param_lists, TYPE_INT, std::move(body), 4);
+
+  EXPECT_EQ(param_lists_raw, func->param_lists);
+  ASSERT_EQ(1, func->param_list_count);
+  ASSERT_EQ(2u, func->param_lists[0].param_count);
+  EXPECT_STREQ("a", func->param_lists[0].params[0].name);
+  EXPECT_EQ(TYPE_INT, func->param_lists[0].params[0].type);
+  EXPECT_STREQ("b", func->param_lists[0].params[1].name);
+  EXPECT_EQ(TYPE_INT, func->param_lists[0].params[1].type);
+}
+
+TEST(AstFunc, FunctionWithMultipleParameterLists) {
+  // def format(prefix: String)(value: Int, scale: Double)(): String
+  ParamListsGuard param_lists;
+
+  ParamListGuard first;
+  add_param(first, "prefix", TYPE_STRING);
+  add_param_list(param_lists, first);
+
+  ParamListGuard second;
+  add_param(second, "value", TYPE_INT);
+  add_param(second, "scale", TYPE_DOUBLE);
+  add_param_list(param_lists, second);
+
+  ParamListGuard third;
+  add_param_list(param_lists, third);
+
+  ParamList* param_lists_raw = param_lists.get();
+  FuncPtr func = make_func_with_params("format", false, nullptr, param_lists, TYPE_STRING,
+                                       make_unit_block(10), 9);
+
+  EXPECT_EQ(param_lists_raw, func->param_lists);
+  ASSERT_EQ(3, func->param_list_count);
+
+  ASSERT_EQ(1u, func->param_lists[0].param_count);
+  EXPECT_STREQ("prefix", func->param_lists[0].params[0].name);
+  EXPECT_EQ(TYPE_STRING, func->param_lists[0].params[0].type);
+
+  ASSERT_EQ(2u, func->param_lists[1].param_count);
+  EXPECT_STREQ("value", func->param_lists[1].params[0].name);
+  EXPECT_EQ(TYPE_INT, func->param_lists[1].params[0].type);
+  EXPECT_STREQ("scale", func->param_lists[1].params[1].name);
+  EXPECT_EQ(TYPE_DOUBLE, func->param_lists[1].params[1].type);
+
+  EXPECT_EQ(0u, func->param_lists[2].param_count);
+}
+
 TEST(AstFunc, ExtensionMethodDeepCopiesReceiverAndName) {
   char recv_name[] = "self";
   Param receiver = {recv_name, TYPE_STRING};
@@ -806,6 +1092,34 @@ TEST(AstFunc, ExtensionMethodDeepCopiesReceiverAndName) {
   EXPECT_NE(recv_name, func->receiver.name);
   EXPECT_STREQ("self", func->receiver.name);
   EXPECT_EQ(nullptr, func->sym);
+}
+
+TEST(AstFunc, ExtensionMethodWithMultipleParameterLists) {
+  char recv_name[] = "s";
+  Param receiver = {recv_name, TYPE_STRING};
+
+  ParamListsGuard param_lists;
+  ParamListGuard first;
+  add_param(first, "from", TYPE_INT);
+  add_param_list(param_lists, first);
+
+  ParamListGuard second;
+  add_param(second, "to", TYPE_INT);
+  add_param_list(param_lists, second);
+
+  FuncPtr func = make_func_with_params("slice", false, &receiver, param_lists, TYPE_STRING,
+                                       make_unit_block(21), 20);
+
+  recv_name[0] = 'Z';
+
+  EXPECT_TRUE(func->has_receiver);
+  EXPECT_STREQ("s", func->receiver.name);
+  EXPECT_EQ(TYPE_STRING, func->receiver.type);
+  ASSERT_EQ(2, func->param_list_count);
+  ASSERT_EQ(1u, func->param_lists[0].param_count);
+  EXPECT_STREQ("from", func->param_lists[0].params[0].name);
+  ASSERT_EQ(1u, func->param_lists[1].param_count);
+  EXPECT_STREQ("to", func->param_lists[1].params[0].name);
 }
 
 TEST(AstFunc, SingleReceiverCanBeReusedAcrossMultipleExtensionMethods) {
@@ -1045,6 +1359,40 @@ TEST(AstInvalidArgs, BlockCreateAndAddRejectNullArgsWithoutTakingOwnership) {
   EXPECT_EQ(0, block->statement_count);
 }
 
+TEST(AstInvalidArgs, ParamListAddRejectsNullArgs) {
+  ParamListGuard list;
+  add_param(list, "existing", TYPE_INT);
+
+  EXPECT_EQ(ERR_INTERNAL, ast_paramlist_add(nullptr, "x", TYPE_INT));
+  EXPECT_EQ(ERR_INTERNAL, ast_paramlist_add(list.get(), nullptr, TYPE_INT));
+
+  ASSERT_EQ(1u, list.get()->param_count);
+  EXPECT_STREQ("existing", list.get()->params[0].name);
+}
+
+TEST(AstInvalidArgs, ParamListsAddRejectsNullArgsWithoutTakingOwnership) {
+  ParamListsGuard lists;
+  ParamListGuard list;
+  add_param(list, "x", TYPE_INT);
+
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_paramlists_add(nullptr, lists.capacity_ptr(), lists.count_ptr(), list.value()));
+  EXPECT_EQ(0, lists.count());
+  EXPECT_EQ(1u, list.get()->param_count);
+  EXPECT_STREQ("x", list.get()->params[0].name);
+
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_paramlists_add(lists.lists_ptr(), nullptr, lists.count_ptr(), list.value()));
+  EXPECT_EQ(0, lists.count());
+  EXPECT_EQ(1u, list.get()->param_count);
+
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_paramlists_add(lists.lists_ptr(), lists.capacity_ptr(), nullptr, list.value()));
+  EXPECT_EQ(nullptr, lists.get());
+  EXPECT_EQ(1u, list.get()->param_count);
+  EXPECT_STREQ("x", list.get()->params[0].name);
+}
+
 TEST(AstInvalidArgs, FuncCreateRejectsNullRequiredArgsWithoutTakingOwnership) {
   BlockPtr body = make_unit_block();
   FuncDef* out = nullptr;
@@ -1068,6 +1416,52 @@ TEST(AstInvalidArgs, FuncCreateRejectsNullRequiredArgsWithoutTakingOwnership) {
   EXPECT_EQ(1, body->statement_count);
 }
 
+TEST(AstInvalidArgs, FuncCreateRejectsInvalidParamListsWithoutTakingOwnership) {
+  BlockPtr body = make_unit_block();
+  ParamListsGuard lists;
+  ParamListGuard list;
+  add_param(list, "a", TYPE_INT);
+  add_param_list(lists, list);
+  FuncDef* out = nullptr;
+
+  // Negative param_list_count with nullptr
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_func_create("f", false, nullptr, nullptr, -1, TYPE_UNIT, body.get(), 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  // Negative param_list_count with non-null param_lists
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_func_create("f", false, nullptr, lists.get(), -1, TYPE_UNIT, body.get(), 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  // Positive param_list_count with nullptr param_lists
+  EXPECT_EQ(ERR_INTERNAL,
+            ast_func_create("f", false, nullptr, nullptr, 1, TYPE_UNIT, body.get(), 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  // Valid param_lists with invalid other arguments must not take ownership of param_lists
+  EXPECT_EQ(ERR_INTERNAL, ast_func_create(nullptr, false, nullptr, lists.get(), lists.count(),
+                                          TYPE_UNIT, body.get(), 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  EXPECT_EQ(ERR_INTERNAL, ast_func_create("f", false, nullptr, lists.get(), lists.count(),
+                                          TYPE_UNIT, nullptr, 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  EXPECT_EQ(ERR_INTERNAL, ast_func_create("f", false, nullptr, lists.get(), lists.count(),
+                                          TYPE_UNIT, body.get(), 1, nullptr));
+
+  Param bad_receiver = {nullptr, TYPE_INT};
+  EXPECT_EQ(ERR_INTERNAL, ast_func_create("ext", false, &bad_receiver, lists.get(), lists.count(),
+                                          TYPE_UNIT, body.get(), 1, &out));
+  EXPECT_EQ(nullptr, out);
+
+  EXPECT_EQ(1, body->statement_count);
+  ASSERT_EQ(1, lists.count());
+  EXPECT_EQ(1u, lists.get()[0].param_count);
+  EXPECT_STREQ("a", lists.get()[0].params[0].name);
+}
+
 TEST(AstInvalidArgs, ProgramCreateAndAddRejectNullArgsWithoutTakingOwnership) {
   EXPECT_EQ(ERR_INTERNAL, ast_program_create(nullptr));
 
@@ -1088,6 +1482,8 @@ TEST(AstInvalidArgs, ProgramCreateAndAddRejectNullArgsWithoutTakingOwnership) {
 TEST(AstDestroy, NullPointersAreAllowed) {
   ast_stmt_destroy(nullptr);
   ast_block_destroy(nullptr);
+  ast_paramlist_destroy(nullptr);
+  ast_paramlists_destroy(nullptr, 0);
   ast_func_destroy(nullptr);
   ast_program_destroy(nullptr);
   SUCCEED();
@@ -1097,7 +1493,16 @@ TEST(AstDestroy, DeeplyNestedProgramFreesAllOwnedMemoryCleanly) {
   // Run under AddressSanitizer or Valgrind to verify absence of leaks and double-frees.
   ProgramPtr program = make_program();
 
-  // Function 1: regular function with var_def, assign, for (with step & guards), while, if/else
+  // Function 1: regular function with multiple param lists, var_def, assign, for, while, if/else
+  ParamListsGuard helper_params;
+  ParamListGuard hp0;
+  add_param(hp0, "seed", TYPE_INT);
+  add_param(hp0, "offset", TYPE_DOUBLE);
+  add_param_list(helper_params, hp0);
+  ParamListGuard hp1;
+  add_param(hp1, "tag", TYPE_STRING);
+  add_param_list(helper_params, hp1);
+
   BlockPtr helper_body = make_block();
 
   ExprPtr converted_raw_int = make_int(5, 2);
@@ -1141,18 +1546,28 @@ TEST(AstDestroy, DeeplyNestedProgramFreesAllOwnedMemoryCleanly) {
   add_stmt(helper_body.get(), StmtPtr(for_stmt));
   add_stmt(helper_body.get(), make_return(make_variable("d", 11), 11));
 
-  add_func(program.get(),
-           make_func("helper", false, nullptr, TYPE_DOUBLE, std::move(helper_body), 1));
+  add_func(program.get(), make_func_with_params("helper", false, nullptr, helper_params,
+                                                TYPE_DOUBLE, std::move(helper_body), 1));
 
-  // Function 2: extension method
+  // Function 2: extension method with parameter list
   char recv_name[] = "self";
   Param receiver = {recv_name, TYPE_STRING};
+  ParamListsGuard ext_params;
+  ParamListGuard ep0;
+  add_param(ep0, "times", TYPE_INT);
+  add_param_list(ext_params, ep0);
+
   BlockPtr ext_body = make_block();
   add_stmt(ext_body.get(), make_return(nullptr, 15));
-  add_func(program.get(), make_func("noop", false, &receiver, TYPE_UNIT, std::move(ext_body), 14));
+  add_func(program.get(), make_func_with_params("repeat", false, &receiver, ext_params, TYPE_UNIT,
+                                                std::move(ext_body), 14));
 
-  // Function 3: @main
-  add_func(program.get(), make_func("main", true, nullptr, TYPE_UNIT, make_unit_block(18), 17));
+  // Function 3: @main with empty parameter list "()"
+  ParamListsGuard main_params;
+  ParamListGuard mp0;
+  add_param_list(main_params, mp0);
+  add_func(program.get(), make_func_with_params("main", true, nullptr, main_params, TYPE_UNIT,
+                                                make_unit_block(18), 17));
 
   EXPECT_EQ(3, program->function_count);
 }
