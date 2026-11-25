@@ -423,6 +423,38 @@ ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, Stmt
   return ERR_OK;
 }
 
+ErrorCode ast_stmt_create_for(const char* var_name, ExprNode* from, ExprNode* to, bool inclusive,
+                              ExprNode* step, ExprNode** guards, int guard_count, Block* body,
+                              int line, StmtNode** stmt_node) {
+  if (!var_name || !from || !to || !body || !stmt_node) return ERR_INTERNAL;
+  if (guard_count < 0 || (guard_count > 0 && !guards)) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_FOR;
+  new_stmt->line = line;
+
+  char* tmp = malloc(strlen(var_name) + 1);
+  if (!tmp) {
+    free(new_stmt);
+    return ERR_INTERNAL;
+  }
+  strcpy(tmp, var_name);
+  new_stmt->data.stmt_for.var_name = tmp;
+
+  new_stmt->data.stmt_for.from = from;
+  new_stmt->data.stmt_for.to = to;
+  new_stmt->data.stmt_for.inclusive = inclusive;
+  new_stmt->data.stmt_for.step = step;
+  new_stmt->data.stmt_for.guards = guards;
+  new_stmt->data.stmt_for.guard_count = guard_count;
+  new_stmt->data.stmt_for.sym = NULL;
+  new_stmt->data.stmt_for.body = body;
+
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
+
 void ast_stmt_destroy(StmtNode* stmt_node) {
   if (!stmt_node) return;
 
@@ -451,7 +483,15 @@ void ast_stmt_destroy(StmtNode* stmt_node) {
       ast_block_destroy(stmt_node->data.stmt_while.body);
       break;
     case STMT_FOR:
-      // TODO: add when ast_stmt_create_for() is implemented
+      free(stmt_node->data.stmt_for.var_name);
+      ast_expr_destroy(stmt_node->data.stmt_for.from);
+      ast_expr_destroy(stmt_node->data.stmt_for.to);
+      ast_expr_destroy(stmt_node->data.stmt_for.step);
+      for (int i = 0; i < stmt_node->data.stmt_for.guard_count; i++) {
+        ast_expr_destroy(stmt_node->data.stmt_for.guards[i]);
+      }
+      free(stmt_node->data.stmt_for.guards);
+      ast_block_destroy(stmt_node->data.stmt_for.body);
       break;
   }
 
