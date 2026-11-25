@@ -303,7 +303,31 @@ void ast_func_destroy(FuncDef* func) {
 }
 
 ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType type, ExprNode* init,
-                                  int line, StmtNode** stmt_node);
+                                  int line, StmtNode** stmt_node) {
+  if (!name || !init || !stmt_node) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+
+  new_stmt->kind = STMT_VAR_DEF;
+  new_stmt->line = line;
+
+  char* tmp = malloc(strlen(name) + 1);
+  if (!tmp) {
+    free(new_stmt);
+    return ERR_INTERNAL;
+  }
+  strcpy(tmp, name);
+  new_stmt->data.stmt_var_def.name = tmp;
+
+  new_stmt->data.stmt_var_def.is_mutable = is_mutable;
+  new_stmt->data.stmt_var_def.type = type;
+  new_stmt->data.stmt_var_def.init = init;
+  new_stmt->data.stmt_var_def.sym = NULL;
+
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
 
 ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line, StmtNode** stmt_node);
 
