@@ -365,7 +365,18 @@ ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node) {
   return ERR_OK;
 }
 
-ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node);
+ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node) {
+  if (!value || !stmt_node) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_RETURN;
+  new_stmt->line = line;
+
+  new_stmt->data.stmt_return.value = value;
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
 
 ErrorCode ast_stmt_create_if(ExprNode* condition, Block* then_block, Block* else_block, int line,
                              StmtNode** stmt_node);
