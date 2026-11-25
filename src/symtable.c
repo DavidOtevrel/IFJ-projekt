@@ -606,7 +606,7 @@ ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) 
       if (strcmp(fdata->receiver.name, a_param_name) == 0) return ERR_REDEF;
 
       // check if currently checked Param collides with any preceding Params (across previous+current lists)
-      for (size_t b_idx = 0; b_idx < a_idx; b_idx++) {
+      for (size_t b_idx = 0; b_idx <= a_idx; b_idx++) {
         const ParamList* list_b = &src_lists->lists[b_idx];
         size_t b_end = (a_idx == b_idx) ? a_param_idx : list_b->param_count;
         for (size_t b_param_idx = 0; b_param_idx < b_end; b_param_idx++) {
