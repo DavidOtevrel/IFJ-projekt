@@ -201,7 +201,7 @@ ErrorCode ast_program_add_func(Program* program, FuncDef* func) {
   if (!program || !func) return ERR_INTERNAL;
 
   if (program->function_count >= program->function_capacity) {
-    size_t new_cap = program->function_capacity == 0 ? 4 : program->function_capacity * 2;
+    int new_cap = program->function_capacity == 0 ? 4 : program->function_capacity * 2;
     FuncDef** tmp = realloc(program->functions, new_cap * sizeof(FuncDef*));
     if (!tmp) return ERR_INTERNAL;
     program->functions = tmp;
@@ -240,7 +240,7 @@ ErrorCode ast_block_add(Block* block, StmtNode* stmt_node) {
   if (!block || !stmt_node) return ERR_INTERNAL;
 
   if (block->statement_count >= block->statement_capacity) {
-    size_t new_cap = block->statement_capacity == 0 ? 4 : block->statement_capacity * 2;
+    int new_cap = block->statement_capacity == 0 ? 4 : block->statement_capacity * 2;
     StmtNode** tmp = realloc(block->statements, new_cap * sizeof(StmtNode*));
     if (!tmp) return ERR_INTERNAL;
     block->statements = tmp;

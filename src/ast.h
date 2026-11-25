@@ -19,7 +19,7 @@
 /**
  * @brief forward declaration for symtable symbol
  */
-typedef struct Symbol Symbol;
+struct Symbol;
 
 // Expression data types
 
@@ -127,7 +127,7 @@ struct ExprNode {
     } kind_binary;
     struct {
       char* name;
-      Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
+      struct Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
     } kind_variable;
 
     // rozsireni
@@ -138,7 +138,7 @@ struct ExprNode {
       char* name;
       ArgList* arg_lists;  // ukazatel na pole "()" - seznamu argumentu
       int arg_list_count;  // pocet "()" za sebou
-      Symbol* sym;         // ukazatel na zaznam v tabulce symbolu
+      struct Symbol* sym;  // ukazatel na zaznam v tabulce symbolu
     } kind_call;
     struct {
       ExprNode* condition;  // if(condition) - podminka, root pro podstrom
@@ -151,7 +151,7 @@ struct ExprNode {
       MemberVariant variant;
       ArgList* arg_lists;  // ukazatel na pole "()" - seznamu argumentu
       int arg_list_count;  // pocet "()" za sebou
-      Symbol* sym;         // metoda (funkce) pro MEMBER_EXTENSION, jinak NULL
+      struct Symbol* sym;  // metoda (funkce) pro MEMBER_EXTENSION, jinak NULL
     } kind_member;
     struct {
       ExprNode** parts;  // pole ukazatelu na casti - KIND_STRING pro text, jinak vlozeny vyraz
@@ -186,12 +186,12 @@ struct StmtNode {
       char* name;
       DataType type;  // declared type, TYPE_UNKNOWN if not written
       ExprNode* init;
-      Symbol* sym;  // symbol of the variable, set by semantic analysis (not owned)
+      struct Symbol* sym;  // symbol of the variable, set by semantic analysis (not owned)
     } stmt_var_def;
     struct {
       char* name;
       ExprNode* value;
-      Symbol* sym;  // symbol of the assigned variable, set by semantic analysis (not owned)
+      struct Symbol* sym;  // symbol of the assigned variable, set by semantic analysis (not owned)
     } stmt_assign;
     struct {
       ExprNode* expr;
@@ -211,14 +211,14 @@ struct StmtNode {
 
     // extension
     struct {
-      char* var_name;     // control variable
-      ExprNode* from;     // lower bound
-      ExprNode* to;       // upper bound
-      bool inclusive;     // true for "to", false for "until"
-      ExprNode* step;     // "by", NULL if missing
-      ExprNode** guards;  // array of guards "if condition", NULL if there are none
-      int guard_count;    // number of guards
-      Symbol* sym;        // symbol of the control variable, set by semantic analysis (not owned)
+      char* var_name;      // control variable
+      ExprNode* from;      // lower bound
+      ExprNode* to;        // upper bound
+      bool inclusive;      // true for "to", false for "until"
+      ExprNode* step;      // "by", NULL if missing
+      ExprNode** guards;   // array of guards "if condition", NULL if there are none
+      int guard_count;     // number of guards
+      struct Symbol* sym;  // symbol of the control variable, set by semantic analysis (not owned)
       Block* body;
     } stmt_for;
   } data;
@@ -229,10 +229,10 @@ struct StmtNode {
 /** @brief a function definition */
 typedef struct FuncDef {
   char* name;
-  int line;      // line in the source code for error messages
-  bool is_main;  // function annotated with @main
-  Symbol* sym;   // symbol of the function (also of an extension method), set by semantic
-                 // analysis (not owned)
+  int line;            // line in the source code for error messages
+  bool is_main;        // function annotated with @main
+  struct Symbol* sym;  // symbol of the function (also of an extension method), set by semantic
+                       // analysis (not owned)
 
   // EXTKW
   bool has_receiver;  // true for an extension method
@@ -512,7 +512,6 @@ ErrorCode ast_block_create(Block** block);
  *                     the structure and its name are copied (the caller keeps the original,
  *                     so one receiver can be used for several methods)
  * @param[in] param_lists parameter lists, taken over by the node
- * @param[in] param_list_count number of parameter lists
  * @param[in] return_type declared return type, TYPE_UNKNOWN if it is not written in the source
  * @param[in] body body of the function, taken over by the node
  * @param[in] line line number in the source code
