@@ -40,6 +40,66 @@ static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
 }
 
 /**
+ * @brief analyzes a binary node
+ *
+ * @param[in,out] expr_node binary node
+ * @param[in] table symbol table
+ * @return ERR_OK on success, ERR_TYPE on incompatible operand types,
+ *         ERR_INTERNAL on unknown operator,
+ *         or an error code from operand analysis
+ */
+static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code = expression_semantic(expr_node->data.kind_binary.left_operand, table);
+  if (error_code != ERR_OK) {  // zanalyzuje levy operand
+    return error_code;
+  }
+  error_code = expression_semantic(expr_node->data.kind_binary.right_operand, table);
+  if (error_code != ERR_OK) {  // zanalyzuje pravy operand
+    return error_code;
+  }
+
+  // + - * /
+  if (expr_node->data.kind_binary.op == OP_ADD || expr_node->data.kind_binary.op == OP_SUB ||
+      expr_node->data.kind_binary.op == OP_MUL || expr_node->data.kind_binary.op == OP_DIV) {
+    // string + string = string
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_STRING &&
+        expr_node->data.kind_binary.op == OP_ADD &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_STRING) {
+      expr_node->type = TYPE_STRING;
+      return ERR_OK;
+    }
+
+    // int a int = int
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+      expr_node->type = TYPE_INT;
+      return ERR_OK;
+    }
+
+    // double a double = double
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) {
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+
+    // int a double = double, double a int = double
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
+      // TODO: convert Int operand to Double
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+
+    return ERR_TYPE;
+  }
+
+  return ERR_INTERNAL;
+}
+
+/**
  * @brief analyzes a variable node, takes its type from the symbol table
  *
  * @param[in,out] expr_node variable node
@@ -72,6 +132,8 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
     return ERR_OK;
   } else if (expr_node->kind == KIND_UNARY) {
     return analyze_unary(expr_node, table);
+  } else if (expr_node->kind == KIND_BINARY) {
+    return analyze_binary(expr_node, table);
   } else if (expr_node->kind == KIND_VARIABLE) {
     return analyze_variable(expr_node, table);
   }
