@@ -168,12 +168,12 @@ TEST_F(StatementSemanticTest, ValidMainAndRegularFunctionsInserted) {
   EXPECT_FALSE(sym->data.func.is_main);
   EXPECT_EQ(sym->data.func.return_type, TYPE_DOUBLE);
   EXPECT_TRUE(sym->data.func.return_explicit);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  ASSERT_EQ(sym->data.func.lists[0].param_count, 2u);
-  EXPECT_STREQ(sym->data.func.lists[0].params[0].name, "a");
-  EXPECT_EQ(sym->data.func.lists[0].params[0].type, TYPE_INT);
-  EXPECT_STREQ(sym->data.func.lists[0].params[1].name, "b");
-  EXPECT_EQ(sym->data.func.lists[0].params[1].type, TYPE_DOUBLE);
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[0].param_count, 2u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[0].name, "a");
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].params[0].type, TYPE_INT);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[1].name, "b");
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].params[1].type, TYPE_DOUBLE);
 
   ASSERT_EQ(symtable_lookup_func(table, "inferred", &sym), ERR_OK);
   EXPECT_EQ(inferred_fn->sym, sym);
@@ -193,20 +193,20 @@ TEST_F(StatementSemanticTest, ValidParamListsInserted) {
 
   Symbol* sym = nullptr;
   ASSERT_EQ(symtable_lookup_func(table, "answer", &sym), ERR_OK);
-  EXPECT_EQ(sym->data.func.list_count, 0u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 0u);
 
   ASSERT_EQ(symtable_lookup_func(table, "answerParens", &sym), ERR_OK);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  EXPECT_EQ(sym->data.func.lists[0].param_count, 0u);
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].param_count, 0u);
 
   ASSERT_EQ(symtable_lookup_func(table, "offset", &sym), ERR_OK);
-  ASSERT_EQ(sym->data.func.list_count, 2u);
-  EXPECT_EQ(sym->data.func.lists[0].param_count, 0u);
-  ASSERT_EQ(sym->data.func.lists[1].param_count, 1u);
-  EXPECT_STREQ(sym->data.func.lists[1].params[0].name, "v");
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 2u);
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].param_count, 0u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[1].param_count, 1u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[1].params[0].name, "v");
 
   ASSERT_EQ(symtable_lookup_func(table, "add3", &sym), ERR_OK);
-  EXPECT_EQ(sym->data.func.list_count, 3u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 3u);
 }
 
 TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
@@ -226,7 +226,7 @@ TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
   EXPECT_TRUE(sym->data.func.is_extension);
   EXPECT_STREQ(sym->data.func.receiver.name, "v");
   EXPECT_EQ(sym->data.func.receiver.type, TYPE_INT);
-  EXPECT_EQ(sym->data.func.list_count, 0u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 0u);
 
   ASSERT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "twice", &sym), ERR_OK);
   EXPECT_EQ(dbl_twice->sym, sym);
@@ -234,9 +234,9 @@ TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
 
   ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "plus", &sym), ERR_OK);
   EXPECT_EQ(int_plus->sym, sym);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  ASSERT_EQ(sym->data.func.lists[0].param_count, 1u);
-  EXPECT_STREQ(sym->data.func.lists[0].params[0].name, "other");
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[0].param_count, 1u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[0].name, "other");
 
   ASSERT_EQ(symtable_lookup_func(table, "twice", &sym), ERR_OK);
   EXPECT_FALSE(sym->data.func.is_extension);
