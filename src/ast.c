@@ -197,7 +197,7 @@ ErrorCode ast_program_create(Program** program) {
 }
 
 void ast_program_destroy(Program* program) {
-  if (!program) return ERR_INTERNAL;
+  if (!program) return;
 
   for (int i = 0; i < program->function_count; i++) {
     ast_func_destroy(program->functions[i]);
@@ -225,7 +225,7 @@ ErrorCode ast_block_add(Block* block, StmtNode* stmt_node) {
 
   if (block->statement_count >= block->statement_capacity) {
     size_t new_cap = block->statement_capacity == 0 ? 4 : block->statement_capacity * 2;
-    Block* tmp = realloc(block->statements, new_cap * sizeof(StmtNode));
+    StmtNode** tmp = realloc(block->statements, new_cap * sizeof(StmtNode*));
     if (!tmp) return ERR_INTERNAL;
     block->statements = tmp;
     block->statement_capacity = new_cap;
@@ -236,14 +236,70 @@ ErrorCode ast_block_add(Block* block, StmtNode* stmt_node) {
 }
 
 void ast_block_destroy(Block* block) {
-  if (!block) return ERR_INTERNAL;
+  if (!block) return;
 
   for (int i = 0; i < block->statement_count; i++) {
-    ast_stmt_destroy(block->statements[i]);
+    // ast_stmt_destroy(block->statements[i]);
   }
 
   free(block->statements);
   free(block);
+}
+
+ErrorCode ast_func_create(const char* name, bool is_main, const Param* receiver,
+                          ParamList* param_lists, int param_list_count, DataType return_type,
+                          Block* body, int line, FuncDef** func) {
+  if (!name || !body || !func) return ERR_INTERNAL;
+
+  FuncDef* new_func = calloc(1, sizeof(FuncDef));
+  if (!new_func) return ERR_INTERNAL;
+
+  char* tmp = malloc(strlen(name) + 1);
+  if (!tmp) {
+    free(new_func);
+    return ERR_INTERNAL;
+  }
+  strcpy(tmp, name);
+  new_func->name = tmp;
+
+  // TODO: this shouldnt be done in general func init???
+  if (receiver) {
+    new_func->receiver = *receiver;
+    if (receiver->name) {
+      tmp = malloc(strlen(receiver->name) + 1);
+      if (!tmp) {
+        free(new_func->name);
+        free(new_func);
+        return ERR_INTERNAL;
+      }
+      new_func->receiver.name = tmp;
+      strcpy(new_func->receiver.name, receiver->name);
+    }
+    new_func->has_receiver = true;
+  }
+  // TODO: move Param and ParamList from symtable.h to ast.h if possible
+
+  new_func->line = line;
+  new_func->is_main = is_main;
+  new_func->sym = NULL;  // set in semantics
+  new_func->param_lists = param_lists;
+  new_func->param_list_count = param_list_count;
+  new_func->return_type = return_type;
+  new_func->body = body;
+
+  *func = new_func;
+  return ERR_OK;
+}
+
+void ast_func_destroy(FuncDef* func) {
+  if (!func) return;
+
+  free(func->name);
+  if (func->has_receiver) free(func->receiver.name);
+  // TODO: move Param and ParamList from symtable.h to ast.h if possible
+  // ast_paramlists_destroy(func->param_lists, func->param_list_count);
+  ast_block_destroy(func->body);
+  free(func);
 }
 
 ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType type, ExprNode* init,
