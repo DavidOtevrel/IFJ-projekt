@@ -91,7 +91,6 @@ typedef struct ExprNode ExprNode;  // pro ukazatele v uzlu na dalsi uzly
 typedef struct ArgList {
   ExprNode** arguments;  // pole ukazatelu na argumenty
   int argument_count;    // pocet argumentu
-  int argument_capacity;
 } ArgList;
 
 /** @brief an expression node */
