@@ -239,8 +239,7 @@ typedef struct FuncDef {
   Param receiver;     // receiver (own copy), valid only if has_receiver is true
 
   // PARAMLISTS
-  ParamList* param_lists;   // array of "()" - parameter lists
-  size_t param_list_count;  // 0 = no list (def x: Int = ...), 1 = regular function
+  ParamLists param_lists;  // array of "()" = parameter lists + count + capacity
 
   DataType return_type;  // declared type, TYPE_UNKNOWN if not written
   Block* body;           // a one-line body is a block with one statement
@@ -512,7 +511,7 @@ ErrorCode ast_block_create(Block** block);
  * @param[in] receiver receiver of an extension method, NULL for a regular function,
  *                     the structure and its name are copied (the caller keeps the original,
  *                     so one receiver can be used for several methods)
- * @param[in] param_lists array of parameter lists, NULL if none, taken over by the node
+ * @param[in] param_lists parameter lists, taken over by the node
  * @param[in] param_list_count number of parameter lists
  * @param[in] return_type declared return type, TYPE_UNKNOWN if it is not written in the source
  * @param[in] body body of the function, taken over by the node
@@ -521,8 +520,8 @@ ErrorCode ast_block_create(Block** block);
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
 ErrorCode ast_func_create(const char* name, bool is_main, const Param* receiver,
-                          ParamList* param_lists, int param_list_count, DataType return_type,
-                          Block* body, int line, FuncDef** func);
+                          ParamLists param_lists, DataType return_type, Block* body, int line,
+                          FuncDef** func);
 
 /**
  * @brief creates an empty program
@@ -575,28 +574,6 @@ ErrorCode ast_guards_add(ExprNode*** guards, int* guard_count, ExprNode* guard);
 ErrorCode ast_block_add(Block* block, StmtNode* stmt_node);
 
 /**
- * @brief adds a parameter to a parameter list
- *
- * @param[in,out] param_list parameter list from symtable.h (zero-initialized when empty)
- * @param[in] name name of the parameter (copied)
- * @param[in] type type of the parameter
- * @return ERR_OK on success, ERR_INTERNAL on alloc failure
- */
-ErrorCode ast_paramlist_add(ParamList* param_list, const char* name, DataType type);
-
-/**
- * @brief adds a parameter list to an array of parameter lists
- *
- * @param[in,out] param_lists array of parameter lists
- * @param[in,out] param_lists_capacity current capacity of the dynamic array
- * @param[in,out] param_list_count number of parameter lists in the array
- * @param[in] param_list parameter list, taken over by the array
- * @return ERR_OK on success, ERR_INTERNAL on alloc failure
- */
-ErrorCode ast_paramlists_add(ParamList** param_lists, int* param_list_capacity,
-                             int* param_list_count, ParamList param_list);
-
-/**
  * @brief adds a function definition to the end of a program
  *
  * @param[in,out] program program
@@ -642,18 +619,6 @@ void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
  * @param[in] block block, NULL is allowed
  */
 void ast_block_destroy(Block* block);
-
-/**
- * @brief frees the contents of a parameter list (not the structure itself) and zeroes it
- *
- * @param[in] param_list parameter list, NULL is allowed
- */
-void ast_paramlist_destroy(ParamList* param_list);
-
-/**
- * @brief frees each parameter list, and the structure itself
- */
-void ast_paramlists_destroy(ParamList* param_lists, int param_list_count);
 
 /**
  * @brief frees the function definition including its body and its own copy of the receiver name
