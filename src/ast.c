@@ -352,7 +352,18 @@ ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line,
   return ERR_OK;
 }
 
-ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node);
+ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node) {
+  if (!expr || !stmt_node) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_ASSIGN;
+  new_stmt->line = line;
+
+  new_stmt->data.stmt_expr.expr = expr;
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
 
 ErrorCode ast_stmt_create_return(ExprNode* value, int line, StmtNode** stmt_node);
 
