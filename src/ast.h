@@ -3,8 +3,9 @@
  * @file ast.h
  *
  * @brief public type and function declarations for the AST
- * @author Anna Svačinová (xsvacia00)
+ * @author  Anna Svačinová (xsvacia00)
  *          Johana Zatloukalova (xzatloj00)
+ *          David Otevřel (xotevrd00)
  */
 #ifndef AST_H
 #define AST_H

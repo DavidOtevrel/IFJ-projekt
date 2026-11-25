@@ -7,7 +7,8 @@
  * sets a concrete DataType where it is explicit (literals),
  * the rest is set to TYPE_UNKNOWN
  * 
- * @author Anna Svačinová (xsvacia00)
+ * @author  Anna Svačinová (xsvacia00)
+ *          David Otevřel (xotevrd00)
  */
 #include "ast.h"
 
@@ -264,7 +265,7 @@ void ast_block_destroy(Block* block) {
 ErrorCode ast_func_create(const char* name, bool is_main, const Param* receiver,
                           ParamList* param_lists, int param_list_count, DataType return_type,
                           Block* body, int line, FuncDef** func) {
-  if (!name || !body || !func) return ERR_INTERNAL;
+  if (!name || !body || !func || (receiver && !receiver->name)) return ERR_INTERNAL;
 
   FuncDef* new_func = calloc(1, sizeof(FuncDef));
   if (!new_func) return ERR_INTERNAL;
