@@ -131,6 +131,36 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
     return ERR_TYPE;
   }
 
+  // < <= > >=
+  if (expr_node->data.kind_binary.op == OP_LT || expr_node->data.kind_binary.op == OP_LE ||
+      expr_node->data.kind_binary.op == OP_GT || expr_node->data.kind_binary.op == OP_GE) {
+    // string a string = bool, int a int = bool, double a double = bool
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_STRING &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_STRING) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE)) {
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    // int a double = bool, double a int = bool
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
+      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    return ERR_TYPE;
+  }
+
   return ERR_INTERNAL;
 }
 
