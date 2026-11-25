@@ -9,9 +9,9 @@
 #include "types.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "error.h"
-#include "string.h"
 
 ErrorCode paramlist_add_param(ParamList* list, const char* name, DataType type) {
   if (!list || !name) return ERR_INTERNAL;

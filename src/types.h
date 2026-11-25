@@ -63,7 +63,7 @@ void paramlist_destroy(ParamList* list);
  * @brief appends an empty ParamList: '()'
  * @param[in] lists ParamLists to add to
  * @param[out] out_list returned empty ParamList (to fill with add_param), may be NULL 
- * ERR_OK on success, ERR_INTERNAL on alloc failure or invalid args
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure or invalid args
  */
 ErrorCode paramlists_add_empty(ParamLists* lists, ParamList** out_list);
 
@@ -71,7 +71,8 @@ ErrorCode paramlists_add_empty(ParamLists* lists, ParamList** out_list);
  * @brief adds an already built ParamList to ParamLists
  * @param[in] lists ParamLists to add to
  * @param[in] list built ParamList to be added
- * ERR_OK on success, ERR_INTERNAL on alloc failure or invalid args
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure or invalid args
+ * (list ownership transfers on ERR_OK, the caller does paramlist_destroy() on error)
  */
 ErrorCode paramlists_add_list(ParamLists* lists, ParamList list);
 
@@ -79,6 +80,6 @@ ErrorCode paramlists_add_list(ParamLists* lists, ParamList list);
  * @brief frees each ParamList and the array itself, zeroes the struct
  * @param[in] lists ParamLists to destroy
  */
-void paramlists_destroy(ParamLists* list);
+void paramlists_destroy(ParamLists* lists);
 
 #endif
