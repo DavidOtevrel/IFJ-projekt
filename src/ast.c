@@ -329,7 +329,28 @@ ErrorCode ast_stmt_create_var_def(bool is_mutable, const char* name, DataType ty
   return ERR_OK;
 }
 
-ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line, StmtNode** stmt_node);
+ErrorCode ast_stmt_create_assign(const char* name, ExprNode* value, int line,
+                                 StmtNode** stmt_node) {
+  if (!name || !value || !stmt_node) return ERR_INTERNAL;
+
+  StmtNode* new_stmt = malloc(sizeof(StmtNode));
+  if (!new_stmt) return ERR_INTERNAL;
+  new_stmt->kind = STMT_ASSIGN;
+  new_stmt->line = line;
+
+  char* tmp = malloc(strlen(name) + 1);
+  if (!tmp) {
+    free(new_stmt);
+    return ERR_INTERNAL;
+  }
+  strcpy(tmp, name);
+  new_stmt->data.stmt_assign.name = tmp;
+
+  new_stmt->data.stmt_assign.value = value;
+  new_stmt->data.stmt_assign.sym = NULL;
+  *stmt_node = new_stmt;
+  return ERR_OK;
+}
 
 ErrorCode ast_stmt_create_expr(ExprNode* expr, int line, StmtNode** stmt_node);
 
