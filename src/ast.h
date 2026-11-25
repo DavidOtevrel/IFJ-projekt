@@ -585,11 +585,13 @@ ErrorCode ast_paramlist_add(ParamList* param_list, const char* name, DataType ty
  * @brief adds a parameter list to an array of parameter lists
  *
  * @param[in,out] param_lists array of parameter lists
+ * @param[in,out] param_lists_capacity current capacity of the dynamic array
  * @param[in,out] param_list_count number of parameter lists in the array
  * @param[in] param_list parameter list, taken over by the array
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-ErrorCode ast_paramlists_add(ParamList** param_lists, int* param_list_count, ParamList param_list);
+ErrorCode ast_paramlists_add(ParamList** param_lists, int* param_list_capacity,
+                             int* param_list_count, ParamList param_list);
 
 /**
  * @brief adds a function definition to the end of a program

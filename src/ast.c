@@ -265,7 +265,9 @@ void ast_block_destroy(Block* block) {
 ErrorCode ast_func_create(const char* name, bool is_main, const Param* receiver,
                           ParamList* param_lists, int param_list_count, DataType return_type,
                           Block* body, int line, FuncDef** func) {
-  if (!name || !body || !func || (receiver && !receiver->name)) return ERR_INTERNAL;
+  if (!name || !body || !func) return ERR_INTERNAL;
+  if (receiver && !receiver->name) return ERR_INTERNAL;
+  if (param_list_count < 0 || (param_list_count > 0 && !param_lists)) return ERR_INTERNAL;
 
   FuncDef* new_func = calloc(1, sizeof(FuncDef));
   if (!new_func) return ERR_INTERNAL;
@@ -497,4 +499,69 @@ void ast_stmt_destroy(StmtNode* stmt_node) {
   }
 
   free(stmt_node);
+}
+
+ErrorCode ast_paramlist_add(ParamList* param_list, const char* name, DataType type) {
+  if (!param_list || !name) return ERR_INTERNAL;
+
+  char* name_copy = malloc(strlen(name) + 1);
+  if (!name_copy) return ERR_INTERNAL;
+  strcpy(name_copy, name);
+
+  // ParamList* (and Param* inside) of FuncData are not the same objects in memory as those structs in symtable.c
+  // Param and ParamList will be refactored out of symtable ASAP so #includes will be cleaner, but this will stay the same
+  if (param_list->param_count >= param_list->param_capacity) {
+    size_t new_cap = param_list->param_capacity == 0 ? 4 : param_list->param_capacity * 2;
+    Param* tmp = realloc(param_list->params, new_cap * sizeof(Param));
+    if (!tmp) {
+      free(name_copy);
+      return ERR_INTERNAL;
+    }
+    param_list->params = tmp;
+    param_list->param_capacity = new_cap;
+  }
+
+  param_list->params[param_list->param_count].name = name_copy;
+  param_list->params[param_list->param_count].type = type;
+  param_list->param_count++;
+  return ERR_OK;
+}
+
+void ast_paramlist_destroy(ParamList* param_list) {
+  if (!param_list) return;
+
+  for (size_t i = 0; i < param_list->param_count; i++) {
+    free(param_list->params[i].name);
+  }
+  free(param_list->params);
+
+  param_list->params = NULL;
+  param_list->param_count = 0;
+  param_list->param_capacity = 0;
+  // param_list itself is not freed, stays as empty '()'
+}
+
+ErrorCode ast_paramlists_add(ParamList** param_lists, int* param_list_capacity,
+                             int* param_list_count, ParamList param_list) {
+  if (!param_lists || !param_list_capacity || !param_list_count) return ERR_INTERNAL;
+
+  if (*param_list_count >= *param_list_capacity) {
+    size_t new_cap = *param_list_capacity == 0 ? 4 : (size_t)(*param_list_capacity * 2);
+    ParamList* tmp = realloc(*param_lists, new_cap * sizeof(ParamList));
+    if (!tmp) return ERR_INTERNAL;
+    *param_lists = tmp;
+    *param_list_capacity = new_cap;
+  }
+
+  (*param_lists)[(*param_list_count)++] = param_list;
+  return ERR_OK;
+}
+
+void ast_paramlists_destroy(ParamList* param_lists, int param_list_count) {
+  if (!param_lists) return;
+
+  for (int i = 0; i < param_list_count; i++) {
+    ast_paramlist_destroy(&param_lists[i]);
+  }
+  free(param_lists);
 }
