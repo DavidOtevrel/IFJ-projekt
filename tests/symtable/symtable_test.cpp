@@ -96,8 +96,8 @@ TEST(SymTableLifeCycleTest, CreateInsertsAllBuiltinsIntoGlobalScope) {
     EXPECT_EQ(fn_sym->data.func.analysis_state, ANALYSIS_DONE);
 
     // 3. Verify parameter list and parameter types match signature
-    ASSERT_EQ(fn_sym->data.func.list_count, 1u);
-    const ParamList& plist = fn_sym->data.func.lists[0];
+    ASSERT_EQ(fn_sym->data.func.param_lists.list_count, 1u);
+    const ParamList& plist = fn_sym->data.func.param_lists.lists[0];
     ASSERT_EQ(plist.param_count, expected.param_types.size());
 
     for (size_t i = 0; i < expected.param_types.size(); ++i) {
@@ -150,8 +150,8 @@ TEST_F(SymTableTest, InsertReturnsInitializedFunctionSymbol) {
   EXPECT_FALSE(inserted->data.func.is_main);
   EXPECT_EQ(inserted->data.func.builtin, BI_NONE);
   EXPECT_STREQ(inserted->data.func.label, "fn$compute");
-  EXPECT_EQ(inserted->data.func.lists, nullptr);
-  EXPECT_EQ(inserted->data.func.list_count, 0u);
+  EXPECT_EQ(inserted->data.func.param_lists.lists, nullptr);
+  EXPECT_EQ(inserted->data.func.param_lists.list_count, 0u);
   EXPECT_EQ(inserted->data.func.locals, nullptr);
   EXPECT_EQ(inserted->data.func.local_count, 0u);
 }
@@ -351,12 +351,13 @@ TEST_F(SymTableTest, FunctionParameterListsStartEmptyAndCanBeAdded) {
   ASSERT_EQ(symtable_func_add_param_list(function), ERR_OK);
   ASSERT_EQ(symtable_func_add_param_list(function), ERR_OK);
 
-  ASSERT_EQ(function->data.func.list_count, 2u);
-  EXPECT_GE(function->data.func.list_capacity, function->data.func.list_count);
-  EXPECT_EQ(function->data.func.lists[0].param_count, 0u);
-  EXPECT_EQ(function->data.func.lists[1].param_count, 0u);
-  EXPECT_EQ(function->data.func.lists[0].params, nullptr);
-  EXPECT_EQ(function->data.func.lists[1].params, nullptr);
+  ASSERT_EQ(function->data.func.param_lists.list_count, 2u);
+  EXPECT_GE(function->data.func.param_lists.list_capacity,
+            function->data.func.param_lists.list_count);
+  EXPECT_EQ(function->data.func.param_lists.lists[0].param_count, 0u);
+  EXPECT_EQ(function->data.func.param_lists.lists[1].param_count, 0u);
+  EXPECT_EQ(function->data.func.param_lists.lists[0].params, nullptr);
+  EXPECT_EQ(function->data.func.param_lists.lists[1].params, nullptr);
 }
 
 TEST_F(SymTableTest, FunctionParametersAreAppendedToLatestListAndNamesAreCopied) {
@@ -372,18 +373,18 @@ TEST_F(SymTableTest, FunctionParametersAreAppendedToLatestListAndNamesAreCopied)
   ASSERT_EQ(symtable_func_add_param_list(function), ERR_OK);
   ASSERT_EQ(symtable_func_add_param(function, "alternative", TYPE_BOOLEAN), ERR_OK);
 
-  ASSERT_EQ(function->data.func.lists[0].param_count, 2u);
-  ASSERT_EQ(function->data.func.lists[1].param_count, 1u);
-  EXPECT_STREQ(function->data.func.lists[0].params[0].name, "first");
-  EXPECT_EQ(function->data.func.lists[0].params[0].type, TYPE_INT);
-  EXPECT_STREQ(function->data.func.lists[0].params[1].name, "second");
-  EXPECT_EQ(function->data.func.lists[0].params[1].type, TYPE_STRING);
-  EXPECT_STREQ(function->data.func.lists[1].params[0].name, "alternative");
-  EXPECT_EQ(function->data.func.lists[1].params[0].type, TYPE_BOOLEAN);
+  ASSERT_EQ(function->data.func.param_lists.lists[0].param_count, 2u);
+  ASSERT_EQ(function->data.func.param_lists.lists[1].param_count, 1u);
+  EXPECT_STREQ(function->data.func.param_lists.lists[0].params[0].name, "first");
+  EXPECT_EQ(function->data.func.param_lists.lists[0].params[0].type, TYPE_INT);
+  EXPECT_STREQ(function->data.func.param_lists.lists[0].params[1].name, "second");
+  EXPECT_EQ(function->data.func.param_lists.lists[0].params[1].type, TYPE_STRING);
+  EXPECT_STREQ(function->data.func.param_lists.lists[1].params[0].name, "alternative");
+  EXPECT_EQ(function->data.func.param_lists.lists[1].params[0].type, TYPE_BOOLEAN);
 
   EXPECT_EQ(symtable_func_add_param(function, "first", TYPE_DOUBLE), ERR_REDEF);
-  EXPECT_EQ(function->data.func.lists[0].param_count, 2u);
-  EXPECT_EQ(function->data.func.lists[1].param_count, 1u);
+  EXPECT_EQ(function->data.func.param_lists.lists[0].param_count, 2u);
+  EXPECT_EQ(function->data.func.param_lists.lists[1].param_count, 1u);
 }
 
 TEST_F(SymTableTest, FunctionParamRejectsDuplicatesWithinSameAndAcrossMultipleLists) {
@@ -396,9 +397,9 @@ TEST_F(SymTableTest, FunctionParamRejectsDuplicatesWithinSameAndAcrossMultipleLi
   ASSERT_EQ(symtable_func_add_param_list(func_a), ERR_OK);
   ASSERT_EQ(symtable_func_add_param(func_a, "x", TYPE_INT), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(func_a, "x", TYPE_STRING), ERR_REDEF);
-  EXPECT_EQ(func_a->data.func.lists[0].param_count, 1u);
+  EXPECT_EQ(func_a->data.func.param_lists.lists[0].param_count, 1u);
   ASSERT_EQ(symtable_func_add_param(func_a, "y", TYPE_DOUBLE), ERR_OK);
-  EXPECT_EQ(func_a->data.func.lists[0].param_count, 2u);
+  EXPECT_EQ(func_a->data.func.param_lists.lists[0].param_count, 2u);
 
   // List 1: () - empty parameter list
   ASSERT_EQ(symtable_func_add_param_list(func_a), ERR_OK);
@@ -407,10 +408,10 @@ TEST_F(SymTableTest, FunctionParamRejectsDuplicatesWithinSameAndAcrossMultipleLi
   ASSERT_EQ(symtable_func_add_param_list(func_a), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(func_a, "x", TYPE_BOOLEAN), ERR_REDEF);
   EXPECT_EQ(symtable_func_add_param(func_a, "y", TYPE_UNIT), ERR_REDEF);
-  EXPECT_EQ(func_a->data.func.lists[2].param_count, 0u);
+  EXPECT_EQ(func_a->data.func.param_lists.lists[2].param_count, 0u);
   ASSERT_EQ(symtable_func_add_param(func_a, "z", TYPE_STRING), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(func_a, "z", TYPE_INT), ERR_REDEF);
-  EXPECT_EQ(func_a->data.func.lists[2].param_count, 1u);
+  EXPECT_EQ(func_a->data.func.param_lists.lists[2].param_count, 1u);
 
   // Another function can reuse parameter names freely
   ASSERT_EQ(symtable_func_add_param_list(func_b), ERR_OK);
@@ -439,20 +440,20 @@ TEST_F(SymTableTest, FunctionParamListsAndParamsGrowAcrossManyAdditions) {
     }
   }
 
-  ASSERT_EQ(function->data.func.list_count, list_total);
-  EXPECT_GE(function->data.func.list_capacity, list_total);
+  ASSERT_EQ(function->data.func.param_lists.list_count, list_total);
+  EXPECT_GE(function->data.func.param_lists.list_capacity, list_total);
 
   for (size_t l = 0; l < list_total; ++l) {
     if (l % 4 == 0) {
-      EXPECT_EQ(function->data.func.lists[l].param_count, 0u);
-      EXPECT_EQ(function->data.func.lists[l].params, nullptr);
+      EXPECT_EQ(function->data.func.param_lists.lists[l].param_count, 0u);
+      EXPECT_EQ(function->data.func.param_lists.lists[l].params, nullptr);
     } else {
-      ASSERT_EQ(function->data.func.lists[l].param_count, params_per_list);
-      EXPECT_GE(function->data.func.lists[l].param_capacity, params_per_list);
+      ASSERT_EQ(function->data.func.param_lists.lists[l].param_count, params_per_list);
+      EXPECT_GE(function->data.func.param_lists.lists[l].param_capacity, params_per_list);
       for (size_t p = 0; p < params_per_list; ++p) {
         std::snprintf(param_name, sizeof(param_name), "p_%zu_%zu", l, p);
-        EXPECT_STREQ(function->data.func.lists[l].params[p].name, param_name);
-        EXPECT_EQ(function->data.func.lists[l].params[p].type, TYPE_INT);
+        EXPECT_STREQ(function->data.func.param_lists.lists[l].params[p].name, param_name);
+        EXPECT_EQ(function->data.func.param_lists.lists[l].params[p].type, TYPE_INT);
       }
     }
   }
@@ -889,8 +890,8 @@ TEST_F(SymTableTest, AddExtReturnsInitializedExtensionSymbol) {
   ASSERT_NE(inserted->data.func.label, nullptr);
   EXPECT_STREQ(inserted->data.func.label, "fn$__ext$int_twice");
 
-  EXPECT_EQ(inserted->data.func.lists, nullptr);
-  EXPECT_EQ(inserted->data.func.list_count, 0u);
+  EXPECT_EQ(inserted->data.func.param_lists.lists, nullptr);
+  EXPECT_EQ(inserted->data.func.param_lists.list_count, 0u);
   EXPECT_EQ(inserted->data.func.locals, nullptr);
   EXPECT_EQ(inserted->data.func.local_count, 0u);
 
@@ -1075,26 +1076,26 @@ TEST_F(SymTableTest, ExtensionMethodsSupportParameterlessEmptyAndMultipleParamLi
 
   // 1) def twice: Int (no parentheses -> 0 param lists)
   ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "twice", TYPE_INT, &parameterless), ERR_OK);
-  EXPECT_EQ(parameterless->data.func.list_count, 0u);
-  EXPECT_EQ(parameterless->data.func.lists, nullptr);
+  EXPECT_EQ(parameterless->data.func.param_lists.list_count, 0u);
+  EXPECT_EQ(parameterless->data.func.param_lists.lists, nullptr);
 
   // 2) def label(): String (empty '()' -> 1 empty param list)
   ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "label", TYPE_STRING, &empty_parens),
             ERR_OK);
   ASSERT_EQ(symtable_func_add_param_list(empty_parens), ERR_OK);
-  ASSERT_EQ(empty_parens->data.func.list_count, 1u);
-  EXPECT_EQ(empty_parens->data.func.lists[0].param_count, 0u);
-  EXPECT_EQ(empty_parens->data.func.lists[0].params, nullptr);
+  ASSERT_EQ(empty_parens->data.func.param_lists.list_count, 1u);
+  EXPECT_EQ(empty_parens->data.func.param_lists.lists[0].param_count, 0u);
+  EXPECT_EQ(empty_parens->data.func.param_lists.lists[0].params, nullptr);
 
   // 3) def plus(other: Int): Int (1 param list with 1 param)
   ASSERT_EQ(symtable_add_ext(table, "value", TYPE_INT, "plus", TYPE_INT, &single_param), ERR_OK);
   ASSERT_EQ(symtable_func_add_param_list(single_param), ERR_OK);
   ASSERT_EQ(symtable_func_add_param(single_param, "other", TYPE_INT), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(single_param, "other", TYPE_DOUBLE), ERR_REDEF);
-  ASSERT_EQ(single_param->data.func.list_count, 1u);
-  ASSERT_EQ(single_param->data.func.lists[0].param_count, 1u);
-  EXPECT_STREQ(single_param->data.func.lists[0].params[0].name, "other");
-  EXPECT_EQ(single_param->data.func.lists[0].params[0].type, TYPE_INT);
+  ASSERT_EQ(single_param->data.func.param_lists.list_count, 1u);
+  ASSERT_EQ(single_param->data.func.param_lists.lists[0].param_count, 1u);
+  EXPECT_STREQ(single_param->data.func.param_lists.lists[0].params[0].name, "other");
+  EXPECT_EQ(single_param->data.func.param_lists.lists[0].params[0].type, TYPE_INT);
 
   // 4) EXTKW + PARAMLISTS: def wrap(prefix: String)()(suffix: String, repeat: Int): String
   ASSERT_EQ(symtable_add_ext(table, "base", TYPE_STRING, "wrap", TYPE_STRING, &multi_list), ERR_OK);
@@ -1106,10 +1107,10 @@ TEST_F(SymTableTest, ExtensionMethodsSupportParameterlessEmptyAndMultipleParamLi
   ASSERT_EQ(symtable_func_add_param(multi_list, "repeat", TYPE_INT), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(multi_list, "prefix", TYPE_INT), ERR_REDEF);
 
-  ASSERT_EQ(multi_list->data.func.list_count, 3u);
-  EXPECT_EQ(multi_list->data.func.lists[0].param_count, 1u);
-  EXPECT_EQ(multi_list->data.func.lists[1].param_count, 0u);
-  EXPECT_EQ(multi_list->data.func.lists[2].param_count, 2u);
+  ASSERT_EQ(multi_list->data.func.param_lists.list_count, 3u);
+  EXPECT_EQ(multi_list->data.func.param_lists.lists[0].param_count, 1u);
+  EXPECT_EQ(multi_list->data.func.param_lists.lists[1].param_count, 0u);
+  EXPECT_EQ(multi_list->data.func.param_lists.lists[2].param_count, 2u);
 }
 
 TEST_F(SymTableTest, ExtMethodParamRejectsCollisionWithReceiverAcrossAllParamLists) {
@@ -1121,21 +1122,21 @@ TEST_F(SymTableTest, ExtMethodParamRejectsCollisionWithReceiverAcrossAllParamLis
   ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_INT), ERR_REDEF);
   EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_STRING), ERR_REDEF);
-  EXPECT_EQ(ext->data.func.lists[0].param_count, 0u);
+  EXPECT_EQ(ext->data.func.param_lists.lists[0].param_count, 0u);
 
   ASSERT_EQ(symtable_func_add_param(ext, "a", TYPE_INT), ERR_OK);
-  EXPECT_EQ(ext->data.func.lists[0].param_count, 1u);
+  EXPECT_EQ(ext->data.func.param_lists.lists[0].param_count, 1u);
 
   // List 1 (empty) and List 2: receiver name must still be rejected in later parameter lists
   ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
   ASSERT_EQ(symtable_func_add_param_list(ext), ERR_OK);
   EXPECT_EQ(symtable_func_add_param(ext, "self", TYPE_DOUBLE), ERR_REDEF);
   EXPECT_EQ(symtable_func_add_param(ext, "a", TYPE_DOUBLE), ERR_REDEF);
-  EXPECT_EQ(ext->data.func.lists[2].param_count, 0u);
+  EXPECT_EQ(ext->data.func.param_lists.lists[2].param_count, 0u);
 
   ASSERT_EQ(symtable_func_add_param(ext, "b", TYPE_STRING), ERR_OK);
   ASSERT_EQ(symtable_func_add_param(ext, "c", TYPE_DOUBLE), ERR_OK);
-  EXPECT_EQ(ext->data.func.lists[2].param_count, 2u);
+  EXPECT_EQ(ext->data.func.param_lists.lists[2].param_count, 2u);
 }
 
 TEST_F(SymTableTest, ExtensionMethodsAreVisibleAcrossAllScopesAndRejectedOutsideGlobalScope) {
