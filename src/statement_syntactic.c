@@ -5,10 +5,14 @@
  * @brief recursive descent (LL) parser, one static function per nonterminal of the LL grammar
  * @author Johana Zatloukalova (xzatloj00)
  *
- * Rule numbers in the comments refer to LL_gramatika_IFJ26.
- * The mark after a terminal (^B, ^O, ^R) says how the NEXT token is read:
- *  ^B = EOL_OPTIONAL + check that a body on the next line is indented (check_body_start),
- *  ^O = EOL_OPTIONAL, ^R = EOL_REQUIRED, no mark = EOL_EXPR.
+ * Rule numbers in the comments refer to LL_gramatika_IFJ26 (rules 1-58, basic language only).
+ *
+ * How the next token is read (EOLRule, see scanner.h):
+ *  - EOL_EXPR is the default, a line end after an operand or ')' is returned as TOKEN_EOL,
+ *  - EOL_REQUIRED after '*' of the import (the line must end there),
+ *  - EOL_OPTIONAL after '@main' (eol_opt) and after '=', then, else, do. A block starts on the
+ *    next line, so the scanner skips the line end and returns TOKEN_INDENT directly
+ *    (the EOL in 'block -> EOL INDENT ...' is the skipped line end).
  */
 
 #include "statement_syntactic.h"
@@ -47,7 +51,7 @@ static ErrorCode syntax_error(int line, const char *msg) {
  * @brief Consumes the next token.
  *
  * @param[in,out] p parser
- * @param[in] next_rule EOL rule for the token after it (the mark of the terminal in the grammar)
+ * @param[in] next_rule EOL rule for the token after it
  *
  * @return the token, free it with free_token()
  */
@@ -91,35 +95,13 @@ static TokenType peek_type(Parser *p) {
   return type;
 }
 
-/**
- * @brief Check of an empty block (^B), called after '=', then, else, do, for and ')' of extension.
- *
- * The line end after the terminal is optional. If the next token is on a later line than the
- * terminal, it must be INDENT (a block), otherwise the block would be empty.
- *
- * @param[in] p parser (the next token is peeked with EOL_OPTIONAL)
- * @param[in] open_line line of the terminal
- *
- * @return ERR_OK, ERR_SYNTAX for an empty block
- */
-static ErrorCode check_block_start(Parser *p, int open_line) {
-  Token t = peek_token(p->input, p->rule);
-  TokenType type = t.type;
-  int line = t.line;
-  free_token(&t);
-  if (line > open_line && type != TOKEN_INDENT) {
-    return syntax_error(line, "an indented block is expected, the body must not be empty");
-  }
-  return ERR_OK;
-}
-
 /* FORWARD DECLARATIONS */
 
 static ErrorCode parse_block(Parser *p, Block **out);
 static ErrorCode parse_stmt_list(Parser *p, Block *block);
 static ErrorCode parse_rhs(Parser *p, ExprNode **out);
 
-/* RULES */
+/* HELPER RULES */
 
 /** @brief prolog -> KW_IMPORT IDENTIFIER("ifj26") DOT MUL^R EOL (rule 2) */
 static ErrorCode parse_prolog(Parser *p) {
@@ -133,11 +115,11 @@ static ErrorCode parse_prolog(Parser *p) {
     return syntax_error(line, "'ifj26' expected after 'import'");
   }
   TRY(expect(p, TOKEN_DOT, EOL_EXPR, "'.' expected", NULL));
-  TRY(expect(p, TOKEN_MUL, EOL_REQUIRED, "'*' expected", NULL));  // ^R: the next token must be EOL
+  TRY(expect(p, TOKEN_MUL, EOL_REQUIRED, "'*' expected", NULL));  // the next token must be EOL
   return expect(p, TOKEN_EOL, EOL_EXPR, "end of line expected", NULL);
 }
 
-/** @brief type -> KW_INT | KW_DOUBLE | KW_STRING | KW_UNIT | KW_BOOLEAN (rules 24-28) */
+/** @brief type -> Int | Double | String | Unit (rules 19-22) */
 static ErrorCode parse_type(Parser *p, DataType *out) {
   Token t = take(p, EOL_EXPR);
   TokenType type = t.type;
@@ -156,20 +138,26 @@ static ErrorCode parse_type(Parser *p, DataType *out) {
     case TOKEN_KW_UNIT:
       *out = TYPE_UNIT;
       return ERR_OK;
-    case TOKEN_KW_BOOLEAN:
-      *out = TYPE_BOOLEAN;
-      return ERR_OK;
     default:
-      return syntax_error(line, "type expected (Int, Double, String, Unit or Boolean)");
+      return syntax_error(line, "type expected (Int, Double, String or Unit)");
   }
 }
 
-/** @brief params: IDENTIFIER COLON type {COMMA IDENTIFIER COLON type} [COMMA] (rules 18-23) */
+/**
+ * @brief params -> param param_list | eps (rules 10, 11)
+ *        param_list -> COMMA param_tail | eps (rules 12, 13)
+ *        param_tail -> param param_list | eps (rules 14, 15)
+ *        param -> IDENTIFIER COLON type (rule 16)
+ */
 static ErrorCode parse_params(Parser *p, ParamList *list) {
-  while (peek_type(p) == TOKEN_IDENTIFIER) {
+  if (peek_type(p) != TOKEN_IDENTIFIER) {  // rule 11
+    return ERR_OK;
+  }
+
+  for (;;) {
     Token name;
     DataType type;
-    TRY(expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "parameter name expected", &name));
+    TRY(expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "parameter name expected", &name));  // rules 10, 14, 16
     ErrorCode err = expect(p, TOKEN_COLON, EOL_EXPR, "':' expected after the parameter name", NULL);
     if (err == ERR_OK) {
       err = parse_type(p, &type);
@@ -180,38 +168,20 @@ static ErrorCode parse_params(Parser *p, ParamList *list) {
     free_token(&name);
     TRY(err);
 
-    if (peek_type(p) != TOKEN_COMMA) {  // rule 21: eps
-      break;
+    if (peek_type(p) != TOKEN_COMMA) {  // rule 13
+      return ERR_OK;
     }
-    TRY(expect(p, TOKEN_COMMA, EOL_EXPR, "',' expected", NULL));  // rules 20, 22; a comma
-  }  // before ')' is rule 23
-  return ERR_OK;
+    TRY(expect(p, TOKEN_COMMA, EOL_EXPR, "',' expected", NULL));  // rule 12
+    if (peek_type(p) != TOKEN_IDENTIFIER) {                       // rule 15: a comma before ')'
+      return ERR_OK;
+    }
+  }
 }
 
-/** @brief param_list -> LPAR params RPAR (rule 17) */
-static ErrorCode parse_param_list(Parser *p, ParamList *out) {
-  ParamList list;
-  memset(&list, 0, sizeof list);
-
-  ErrorCode err = expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL);
-  if (err == ERR_OK) {
-    err = parse_params(p, &list);
-  }
-  if (err == ERR_OK) {
-    err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
-  }
-  if (err != ERR_OK) {
-    ast_paramlist_destroy(&list);
-    return err;
-  }
-  *out = list;
-  return ERR_OK;
-}
-
-/** @brief ret_type -> COLON type | eps (rules 29, 30); TYPE_UNKNOWN if it is not written */
+/** @brief ret_type_opt -> COLON type | eps (rules 17, 18); TYPE_UNKNOWN if it is not written */
 static ErrorCode parse_ret_type(Parser *p, DataType *out) {
   *out = TYPE_UNKNOWN;
-  if (peek_type(p) != TOKEN_COLON) {  // rule 30
+  if (peek_type(p) != TOKEN_COLON) {  // rule 18
     return ERR_OK;
   }
   TRY(expect(p, TOKEN_COLON, EOL_EXPR, "':' expected", NULL));
@@ -219,11 +189,12 @@ static ErrorCode parse_ret_type(Parser *p, DataType *out) {
 }
 
 /**
- * @brief func_body -> block | rhs (rules 31, 32)
+ * @brief func_body -> block | rhs
  *
  * If the next token is TOKEN_INDENT, parses an indented block.
  * Otherwise parses an expression (rhs) and wraps it in a single-statement
- * STMT_EXPR block.
+ * STMT_EXPR block. The next token is read with EOL_OPTIONAL (set by '='), so the line end
+ * of a block is skipped and INDENT follows.
  *
  * @param[in,out] p parser
  * @param[out] out parsed function body
@@ -237,12 +208,11 @@ static ErrorCode parse_func_body(Parser *p, Block **out) {
 
   *out = NULL;
 
-  // Rule 31: func_body -> block
-  if (peek_type(p) == TOKEN_INDENT) {
+  if (peek_type(p) == TOKEN_INDENT) {  // block
     return parse_block(p, out);
   }
 
-  // Rule 32: func_body -> rhs
+  // rhs
   ExprNode *expr = NULL;
   ErrorCode err = parse_rhs(p, &expr);
 
@@ -291,111 +261,130 @@ static ErrorCode parse_func_body(Parser *p, Block **out) {
   return ERR_OK;
 }
 
-/* BLOCK RULES */
+/* BLOCK AND STATEMENT RULES */
 
-/** @brief block -> INDENT stmt_list DEDENT (rule 33) */
+/** @brief block -> EOL INDENT stmt_list DEDENT (rule 25), the EOL is skipped by the scanner */
 static ErrorCode parse_block(Parser *p, Block **out) {
-  // implementation of parse_block goes here
+  *out = NULL;
+  TRY(expect(p, TOKEN_INDENT, EOL_EXPR, "an indented block is expected", NULL));
+
+  Block *block = NULL;
+  TRY(ast_block_create(&block));
+
+  ErrorCode err = parse_stmt_list(p, block);
+  if (err == ERR_OK) {
+    err = expect(p, TOKEN_DEDENT, EOL_EXPR, "end of the block expected", NULL);
+  }
+  if (err != ERR_OK) {
+    ast_block_destroy(block);  // frees the statements parsed so far
+    return err;
+  }
+  *out = block;
+  return ERR_OK;
 }
 
-/** @brief stmt_list -> stmt_line stmt_list2 (rules 34-36) */
+/** @brief stmt_list -> line line_list (rule 26) */
 static ErrorCode parse_stmt_list(Parser *p, Block *block) {
   // implementation of parse_stmt_list goes here
+  (void)p;
+  (void)block;
+  return ERR_OK;
 }
 
+/* PROGRAM RULES */
+
 /**
- * @brief def_item -> main_opt KW_DEF IDENTIFIER param_lists ret_type ASSIGN^B func_body
- *        (rules 12-16)
+ * @brief func_def -> main_opt KW_DEF IDENTIFIER LPAR params RPAR ret_type_opt ASSIGN func_body
+ *        (rules 5-9)
  *
- * The FuncDef is created right after the name and filled while parsing, so on any error a single
- * ast_func_destroy() frees everything built so far (the parameter lists and the body included).
+ * The parameter list and the body are built first and handed over to the function when it is
+ * created, so each part is freed on its own if something fails.
  *
  * @param[in,out] p parser
- * @param[in] receiver receiver of an extension method, NULL for a regular function
  * @param[in,out] program the function is added to it
  *
  * @return ERR_OK, ERR_SYNTAX, ERR_INTERNAL
  */
-static ErrorCode parse_def_item(Parser *p, const Param *receiver, Program *program) {
+static ErrorCode parse_func_def(Parser *p, Program *program) {
   bool is_main = false;
-  Token def;
-  Token name;
-  Token assign;
-  FuncDef *func = NULL;
-  ErrorCode err;
-
-  if (peek_type(p) == TOKEN_AT_MAIN) {  // rule 13: AT_MAIN^O
+  if (peek_type(p) == TOKEN_AT_MAIN) {  // rule 6, eol_opt (rules 8, 9) is skipped by the scanner
     Token at_main = take(p, EOL_OPTIONAL);
     free_token(&at_main);
     is_main = true;
-  }  // rule 14: eps
+  }  // rule 7: eps
 
-  err = expect(p, TOKEN_KW_DEF, EOL_EXPR, "'def' expected", &def);
-  if (err != ERR_OK) {
-    return err;
-  }
+  Token def;
+  TRY(expect(p, TOKEN_KW_DEF, EOL_EXPR, "'def' expected", &def));
   int line = def.line;
   free_token(&def);
 
-  err = expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "function name expected", &name);
-  if (err != ERR_OK) {
-    return err;
-  }
-  err = ast_func_create(name.str, is_main, receiver, NULL, 0, TYPE_UNKNOWN, NULL, line, &func);
-  free_token(&name);
-  if (err != ERR_OK) {
-    return err;
-  }
+  Token name;
+  TRY(expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "function name expected", &name));
 
-  while (err == ERR_OK && peek_type(p) == TOKEN_LPAR) {  // rules 15, 16
-    ParamList list;
-    err = parse_param_list(p, &list);
+  ParamList list;
+  memset(&list, 0, sizeof list);
+  ParamList *lists = NULL;
+  int list_count = 0;
+  int list_capacity = 0;
+  DataType return_type = TYPE_UNKNOWN;
+  Block *body = NULL;
+  FuncDef *func = NULL;
+
+  ErrorCode err = expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL);
+  if (err == ERR_OK) {
+    err = parse_params(p, &list);
+  }
+  if (err == ERR_OK) {
+    err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
+  }
+  if (err == ERR_OK) {
+    err = ast_paramlists_add(&lists, &list_capacity, &list_count, list);  // takes over the list
     if (err == ERR_OK) {
-      err = ast_paramlists_add(&func->param_lists, &func->param_list_count, list);
-      if (err != ERR_OK) {
-        ast_paramlist_destroy(&list);
-      }
+      memset(&list, 0, sizeof list);
     }
   }
+  ast_paramlist_destroy(&list);  // empty if the list was handed over
   if (err == ERR_OK) {
-    err = parse_ret_type(p, &func->return_type);
+    err = parse_ret_type(p, &return_type);
   }
   if (err == ERR_OK) {
-    err = expect(p, TOKEN_ASSIGN, EOL_OPTIONAL, "'=' expected", &assign);  // ASSIGN^B
+    err = expect(p, TOKEN_ASSIGN, EOL_OPTIONAL, "'=' expected", NULL);
   }
   if (err == ERR_OK) {
-    int assign_line = assign.line;
-    free_token(&assign);
-    err = check_block_start(p, assign_line);
+    err = parse_func_body(p, &body);
   }
   if (err == ERR_OK) {
-    err = parse_func_body(p, &func->body);
-  }
-  if (err == ERR_OK) {
-    err = ast_program_add_func(program, func);
+    err = ast_func_create(name.str, is_main, NULL, lists, list_count, return_type, body, line,
+                          &func);
   }
 
-  if (err != ERR_OK) {
-    ast_func_destroy(func);  // frees the name, the parameter lists and the body
+  if (err == ERR_OK) {
+    err = ast_program_add_func(program, func);
+    if (err != ERR_OK) {
+      ast_func_destroy(func);  // frees the name, the parameter list and the body
+    }
+  } else {
+    ast_paramlists_destroy(lists, list_count);
+    ast_block_destroy(body);
   }
+  free_token(&name);
   return err;
 }
 
-/** @brief program -> prolog top_list EOF (rule 1), fills the program */
+/** @brief prog -> prolog func_list EOF (rule 1), fills the program */
 static ErrorCode parse_program(Parser *p, Program *program) {
   TRY(parse_prolog(p));
 
-  // top_list -> top_item top_list | eps (rules 3-5)
+  // func_list -> func_def func_list | eps (rules 3, 4)
   for (;;) {
     TokenType type = peek_type(p);
-    if (type == TOKEN_KW_DEF || type == TOKEN_AT_MAIN) {  // rule 5: top_item -> def_item
-      TRY(parse_def_item(p, NULL, program));
-    } else {  // rule 4: eps (TODO rule 6: KW_EXTENSION)
+    if (type != TOKEN_KW_DEF && type != TOKEN_AT_MAIN) {  // rule 4: eps
       break;
     }
+    TRY(parse_func_def(p, program));  // rule 3
   }
 
-  return expect(p, TOKEN_EOF, EOL_EXPR, "'def', '@main' or 'extension' expected", NULL);
+  return expect(p, TOKEN_EOF, EOL_EXPR, "'def' or '@main' expected", NULL);
 }
 
 ErrorCode llparser_parse(FILE *input, Program **program) {
