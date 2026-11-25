@@ -422,3 +422,38 @@ ErrorCode ast_stmt_create_while(ExprNode* condition, Block* body, int line, Stmt
   *stmt_node = new_stmt;
   return ERR_OK;
 }
+
+void ast_stmt_destroy(StmtNode* stmt_node) {
+  if (!stmt_node) return;
+
+  switch (stmt_node->kind) {
+    case STMT_VAR_DEF:
+      free(stmt_node->data.stmt_var_def.name);
+      ast_expr_destroy(stmt_node->data.stmt_var_def.init);
+      break;
+    case STMT_ASSIGN:
+      free(stmt_node->data.stmt_assign.name);
+      ast_expr_destroy(stmt_node->data.stmt_assign.value);
+      break;
+    case STMT_EXPR:
+      ast_expr_destroy(stmt_node->data.stmt_expr.expr);
+      break;
+    case STMT_RETURN:
+      ast_expr_destroy(stmt_node->data.stmt_return.value);
+      break;
+    case STMT_IF:
+      ast_expr_destroy(stmt_node->data.stmt_if.condition);
+      ast_block_destroy(stmt_node->data.stmt_if.then_block);
+      ast_block_destroy(stmt_node->data.stmt_if.else_block);
+      break;
+    case STMT_WHILE:
+      ast_expr_destroy(stmt_node->data.stmt_while.condition);
+      ast_block_destroy(stmt_node->data.stmt_while.body);
+      break;
+    case STMT_FOR:
+      // TODO: add when ast_stmt_create_for() is implemented
+      break;
+  }
+
+  free(stmt_node);
+}
