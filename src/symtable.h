@@ -245,6 +245,16 @@ ErrorCode symtable_func_add_param_list(Symbol* func_symbol);
  */
 ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type);
 
+/**
+ * @brief validate all Params and transfer ownership of ParamLists from AST FuncDef -> SymTable FuncData
+ * @param[in,out] func_symbol symbol of function to receive ParamLists
+ * @param[in] src_lists FuncDef's ParamLists to transfer
+ * @return  ERR_OK on success
+ *          ERR_REDEF if any Param is a redefinition (betwen Params across lists or with ext receiver)
+ *          ERR_INTERNAL on invalid args
+ */
+ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists);
+
 /* ==== Extension methods (EXTKW) ==== */
 
 /**

@@ -556,10 +556,7 @@ ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
   if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
   FuncData* fdata = &func_symbol->data.func;
 
-  ErrorCode err = paramlists_add_empty(&fdata->param_lists, NULL);
-  if (err != ERR_OK) return err;
-
-  return ERR_OK;
+  return paramlists_add_empty(&fdata->param_lists, NULL);
 }
 
 ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
@@ -589,9 +586,41 @@ ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataTyp
 
   // append new parameter to the last paramlist
   ParamList* last_list = &fdata->param_lists.lists[fdata->param_lists.list_count - 1];
-  ErrorCode err = paramlist_add_param(last_list, name, type);
-  if (err != ERR_OK) return err;
+  return paramlist_add_param(last_list, name, type);
+}
 
+ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) {
+  if (!func_symbol || func_symbol->kind != SYM_FUNC || !src_lists) return ERR_INTERNAL;
+
+  FuncData* fdata = &func_symbol->data.func;
+  if (fdata->param_lists.lists != NULL || fdata->param_lists.list_count != 0) return ERR_INTERNAL;
+
+  // go through each Param across lists
+  for (size_t a_idx = 0; a_idx < src_lists->list_count; a_idx++) {
+    const ParamList* list_a = &src_lists->lists[a_idx];
+    for (size_t a_param_idx = 0; a_param_idx < list_a->param_count; a_param_idx++) {
+      const char* a_param_name = list_a->params[a_param_idx].name;
+      if (!a_param_name) return ERR_INTERNAL;
+
+      // check if name collides with existing extension reciever (EXTKW)
+      if (strcmp(fdata->receiver.name, a_param_name) == 0) return ERR_REDEF;
+
+      // check if currently checked Param collides with any preceding Params (across previous+current lists)
+      for (size_t b_idx = 0; b_idx < a_idx; b_idx++) {
+        const ParamList* list_b = &src_lists->lists[b_idx];
+        size_t b_end = (a_idx == b_idx) ? a_param_idx : list_b->param_count;
+        for (size_t b_param_idx = 0; b_param_idx < b_end; b_param_idx++) {
+          const char* b_param_name = list_b->params[b_param_idx].name;
+          if (strcmp(b_param_name, a_param_name) == 0) return ERR_REDEF;
+        }
+      }
+    }
+  }
+
+  // transfer ownership from AST FuncDef -> SymTable FuncData
+  fdata->param_lists = *src_lists;
+  // zero in AST FuncDef
+  *src_lists = (ParamLists){0};
   return ERR_OK;
 }
 
