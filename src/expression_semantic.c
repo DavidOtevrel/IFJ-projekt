@@ -17,6 +17,29 @@
 // Expression node analysis functions
 
 /**
+ * @brief analyzes a unary node
+ *
+ * @param[in,out] expr_node unary node
+ * @param[in] table symbol table
+ * @return ERR_OK on success, ERR_TYPE if the operand is not a number,
+ *         or an error code from operand analysis
+ */
+static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code = expression_semantic(expr_node->data.kind_unary.operand,
+                                             table);  // zanalyzuje operand
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  if (expr_node->data.kind_unary.operand->type == TYPE_INT ||
+      expr_node->data.kind_unary.operand->type == TYPE_DOUBLE) {  // uz zjisteny typ operandu
+    expr_node->type = expr_node->data.kind_unary.operand->type;   // prenese se na unarni uzel
+    return ERR_OK;
+  }
+  return ERR_TYPE;
+}
+
+/**
  * @brief analyzes a variable node, takes its type from the symbol table
  *
  * @param[in,out] expr_node variable node
@@ -47,6 +70,8 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
       expr_node->kind == KIND_INT_TO_DOUBLE || expr_node->kind == KIND_STRING ||
       expr_node->kind == KIND_UNIT) {  // explicitni literaly uz nastavene z ast
     return ERR_OK;
+  } else if (expr_node->kind == KIND_UNARY) {
+    return analyze_unary(expr_node, table);
   } else if (expr_node->kind == KIND_VARIABLE) {
     return analyze_variable(expr_node, table);
   }
