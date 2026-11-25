@@ -79,6 +79,6 @@ ErrorCode paramlists_add_list(ParamLists* lists, ParamList list);
  * @brief frees each ParamList and the array itself, zeroes the struct
  * @param[in] lists ParamLists to destroy
  */
-void paramlists_destroy(ParamList* list);
+void paramlists_destroy(ParamLists* list);
 
 #endif

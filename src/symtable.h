@@ -73,9 +73,7 @@ typedef struct FuncData {
   BuiltinId builtin;  // BI_NONE user created functions
 
   // PARAMLISTS
-  ParamList* lists;
-  size_t list_capacity;
-  size_t list_count;
+  ParamLists param_lists;
 
   // EXTKW
   bool is_extension;

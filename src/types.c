@@ -73,7 +73,7 @@ ErrorCode paramlists_add_list(ParamLists* lists, ParamList list) {
   return ERR_OK;
 }
 
-void param_lists_destroy(ParamLists* lists) {
+void paramlists_destroy(ParamLists* lists) {
   if (!lists) return;
 
   for (size_t i = 0; i < lists->list_count; i++) {
