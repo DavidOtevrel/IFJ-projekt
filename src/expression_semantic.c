@@ -14,6 +14,38 @@
 #include "error.h"
 #include "symtable.h"
 
+// Int to double conversion function
+
+/**
+ * @brief converts int operands of a binary node to double
+ *
+ * @param[in,out] expr_node binary expression node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode int_to_double(ExprNode* expr_node) {
+  if (expr_node->data.kind_binary.left_operand->type == TYPE_INT) {
+    ExprNode* new_node = NULL;  // pro novy uzel
+    ErrorCode error_code =
+        ast_expr_create_int_to_double(expr_node->data.kind_binary.left_operand, &new_node);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->data.kind_binary.left_operand = new_node;  // nahradime
+  }
+
+  if (expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+    ExprNode* new_node = NULL;  // pro novy uzel
+    ErrorCode error_code =
+        ast_expr_create_int_to_double(expr_node->data.kind_binary.right_operand, &new_node);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->data.kind_binary.right_operand = new_node;  // nahradime
+  }
+
+  return ERR_OK;
+}
+
 // Expression node analysis functions
 
 /**
@@ -45,7 +77,7 @@ static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
  * @param[in,out] expr_node binary node
  * @param[in] table symbol table
  * @return ERR_OK on success, ERR_TYPE on incompatible operand types,
- *         ERR_INTERNAL on unknown operator,
+ *         ERR_INTERNAL on unknown operator or on alloc failure,
  *         or an error code from operand analysis
  */
 static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
@@ -88,7 +120,10 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
          expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
         (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
          expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
-      // TODO: convert Int operand to Double
+      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
       expr_node->type = TYPE_DOUBLE;
       return ERR_OK;
     }
