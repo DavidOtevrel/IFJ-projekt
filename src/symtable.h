@@ -35,19 +35,6 @@ typedef struct VarData {
 
 /* ==== Function symbol data ==== */
 
-/** @brief a single parameter */
-typedef struct Param {
-  char* name;
-  DataType type;
-} Param;
-
-/** @brief parameter list with parentheses (PARAMLISTS extension) */
-typedef struct ParamList {
-  Param* params;
-  size_t param_capacity;
-  size_t param_count;
-} ParamList;
-
 /** @brief state of return type analysis for a function */
 typedef enum AnalysisState {
   ANALYSIS_NONE = 0,     // header known

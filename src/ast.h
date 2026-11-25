@@ -14,8 +14,12 @@
 #include <stddef.h>
 
 #include "error.h"
-#include "symtable.h"
 #include "types.h"
+
+/**
+ * @brief forward declaration for symtable symbol
+ */
+typedef struct Symbol Symbol;
 
 // Expression data types
 
@@ -235,8 +239,8 @@ typedef struct FuncDef {
   Param receiver;     // receiver (own copy), valid only if has_receiver is true
 
   // PARAMLISTS
-  ParamList* param_lists;  // array of "()" - parameter lists
-  int param_list_count;    // 0 = no list (def x: Int = ...), 1 = regular function
+  ParamList* param_lists;   // array of "()" - parameter lists
+  size_t param_list_count;  // 0 = no list (def x: Int = ...), 1 = regular function
 
   DataType return_type;  // declared type, TYPE_UNKNOWN if not written
   Block* body;           // a one-line body is a block with one statement
