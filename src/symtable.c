@@ -603,7 +603,9 @@ ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) 
       if (!a_param_name) return ERR_INTERNAL;
 
       // check if name collides with existing extension reciever (EXTKW)
-      if (strcmp(fdata->receiver.name, a_param_name) == 0) return ERR_REDEF;
+      if (fdata->is_extension) {
+        if (strcmp(fdata->receiver.name, a_param_name) == 0) return ERR_REDEF;
+      }
 
       // check if currently checked Param collides with any preceding Params (across previous+current lists)
       for (size_t b_idx = 0; b_idx <= a_idx; b_idx++) {
