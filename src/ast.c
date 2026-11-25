@@ -201,7 +201,7 @@ ErrorCode ast_program_add_func(Program* program, FuncDef* func) {
   if (!program || !func) return ERR_INTERNAL;
 
   if (program->function_count >= program->function_capacity) {
-    size_t new_cap = program->function_count == 0 ? 4 : program->function_capacity * 2;
+    size_t new_cap = program->function_capacity == 0 ? 4 : program->function_capacity * 2;
     FuncDef** tmp = realloc(program->functions, new_cap * sizeof(FuncDef*));
     if (!tmp) return ERR_INTERNAL;
     program->functions = tmp;
@@ -255,7 +255,7 @@ void ast_block_destroy(Block* block) {
   if (!block) return;
 
   for (int i = 0; i < block->statement_count; i++) {
-    // ast_stmt_destroy(block->statements[i]);
+    ast_stmt_destroy(block->statements[i]);
   }
 
   free(block->statements);
@@ -315,7 +315,7 @@ void ast_func_destroy(FuncDef* func) {
   free(func->name);
   if (func->has_receiver) free(func->receiver.name);
   // TODO: move Param and ParamList from symtable.h to ast.h if possible
-  // ast_paramlists_destroy(func->param_lists, func->param_list_count);
+  ast_paramlists_destroy(func->param_lists, func->param_list_count);
   ast_block_destroy(func->body);
   free(func);
 }
