@@ -3,6 +3,7 @@ CC	:= gcc
 STD	:= c99
 CFLAGS	:= -std=$(STD) -Wall -Wextra
 
+ROOT_TARGET := ifj26
 TARGET	:= build/app
 SRCS	:= $(wildcard src/*.c)
 HDRS	:= $(wildcard src/*.h)
@@ -22,9 +23,21 @@ TEST_SRCS := $(wildcard tests/*.cpp tests/*/*.cpp)
 TEST_BIN  := build/tests
 GTEST_LIBS := -lgtest -lgtest_main -pthread
 
-.PHONY: build format check build-check clean .check-tools test
+# submission archive
+ARCHIVE   ?= xotevrd00.zip
+REQ_FILES := Makefile dokumentace.pdf rozdeleni rozsireni
+
+.DEFAULT_GOAL := all
+.PHONY: all build format check build-check clean .check-tools test pack
 .SECONDEXPANSION:
 .PRECIOUS: $(TEST_BIN)_%
+
+
+# default target: compiles single executable into project root without keeping .o files
+$(ROOT_TARGET): $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) $(SRCS) -o $@
+
+all: $(ROOT_TARGET)
 
 
 # creates .o files into /build/obj
@@ -37,8 +50,8 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(OBJS) -o $@
 
-
 build: $(TARGET)
+
 
 # checks if all needed tools are installed
 .check-tools:
@@ -85,6 +98,35 @@ test-%: $(TEST_BIN)_%
 	./$<
 
 
-# deletes all build files
+# deletes all build files and root binary
 clean:
-	@rm -rf build
+	@rm -rf build $(ROOT_TARGET) $(ARCHIVE)
+
+
+# submission archive creation
+pack:
+	@command -v zip >/dev/null 2>&1 || { echo "Error: 'zip' is not installed" >&2; exit 1; }
+	@for f in $(REQ_FILES); do \
+		if [ ! -f "$$f" ]; then \
+			echo "Error: missing required file '$$f'" >&2; \
+			exit 1; \
+		fi; \
+	done
+	@for f in rozdeleni rozsireni; do \
+		if LC_ALL=C grep -q "$$(printf '\r')" "$$f"; then \
+			echo "Error: '$$f' contains CRLF line endings (Unix LF required)" >&2; \
+			exit 1; \
+		fi; \
+		if [ -s "$$f" ] && [ "$$(tail -c 1 "$$f" | wc -l)" -ne 1 ]; then \
+			echo "Error: '$$f' must end with a Unix newline (LF)" >&2; \
+			exit 1; \
+		fi; \
+	done
+	@awk -F: 'NF!=3 || $$1 !~ /^[0-9]+$$/ || $$2 == "" || $$3 !~ /^[0-9]+$$/ {bad=1; exit 1} {sum+=$$3} END {exit (bad || sum != 100)}' rozdeleni || { \
+		echo "Error: 'rozdeleni' has invalid format or percentages do not sum to 100" >&2; \
+		exit 1; \
+	}
+	@rm -f $(ARCHIVE)
+	zip -q $(ARCHIVE) $(REQ_FILES) $(SRCS) $(HDRS)
+	@echo "Created $(ARCHIVE)"
+	@if command -v unzip >/dev/null 2>&1; then unzip -l $(ARCHIVE); fi
