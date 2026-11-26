@@ -165,7 +165,11 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
   if (expr_node->data.kind_binary.op == OP_EQ || expr_node->data.kind_binary.op == OP_NE) {
     // s boolem v zakladu nejde
     if (expr_node->data.kind_binary.left_operand->type == TYPE_BOOLEAN ||
-        expr_node->data.kind_binary.right_operand->type == TYPE_BOOLEAN) {
+        expr_node->data.kind_binary.right_operand->type == TYPE_BOOLEAN ||
+        expr_node->data.kind_binary.left_operand->type == TYPE_ANY ||
+        expr_node->data.kind_binary.right_operand->type == TYPE_ANY ||
+        expr_node->data.kind_binary.left_operand->type == TYPE_UNKNOWN ||
+        expr_node->data.kind_binary.right_operand->type == TYPE_UNKNOWN) {
       return ERR_TYPE;
     }
 
@@ -210,6 +214,10 @@ static ErrorCode analyze_variable(ExprNode* expr_node, const SymTable* table) {
     return error_code;
   }
 
+  if (found_sym->data.var.type == TYPE_UNKNOWN) {  // typ promenne uz musi byt odvozeny
+    return ERR_INTERNAL;
+  }
+
   expr_node->data.kind_variable.sym = found_sym;
   expr_node->type = found_sym->data.var.type;
   return ERR_OK;
@@ -225,7 +233,7 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   if (expr_node->kind == KIND_INT || expr_node->kind == KIND_DOUBLE ||
       expr_node->kind == KIND_INT_TO_DOUBLE || expr_node->kind == KIND_STRING ||
       expr_node->kind == KIND_UNIT) {  // explicitni literaly uz nastavene z ast
-    return ERR_OK;
+    return ERR_OK;                     // KIND_INT_TO_DOUBLE vytvari pouze semantika
   }
   if (expr_node->kind == KIND_UNARY) {
     return analyze_unary(expr_node, table);
