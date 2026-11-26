@@ -18,7 +18,6 @@
 #include "statement_syntactic.h"
 
 #include <stdbool.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "ast.h"
@@ -96,16 +95,6 @@ static TokenType peek_type(Parser *p) {
   return type;
 }
 
-/** @brief Frees the arguments of one argument list (the list itself is not freed). */
-static void free_arglist(ArgList *list) {
-  for (int i = 0; i < list->argument_count; i++) {
-    ast_expr_destroy(list->arguments[i]);
-  }
-  free(list->arguments);
-  list->arguments = NULL;
-  list->argument_count = 0;
-}
-
 /** @brief Adds the statement to the block, the statement is freed if it cannot be added. */
 static ErrorCode add_stmt(Block *block, StmtNode *stmt) {
   ErrorCode err = ast_block_add(block, stmt);
@@ -180,7 +169,7 @@ static ErrorCode parse_type(Parser *p, DataType *out) {
  *        param -> IDENTIFIER COLON type (rule 16)
  */
 static ErrorCode parse_params(Parser *p, ParamList *list) {
-  if (peek_type(p) != TOKEN_IDENTIFIER) {  // rule 11
+  if (peek_type(p) == TOKEN_RPAR) {  // rule 11
     return ERR_OK;
   }
 
@@ -203,7 +192,7 @@ static ErrorCode parse_params(Parser *p, ParamList *list) {
       return ERR_OK;
     }
     TRY(expect(p, TOKEN_COMMA, EOL_EXPR, "',' expected", NULL));  // rule 12
-    if (peek_type(p) != TOKEN_IDENTIFIER) {                       // rule 15: a comma before ')'
+    if (peek_type(p) == TOKEN_RPAR) {                             // rule 15: a comma before ')'
       return ERR_OK;
     }
   }
@@ -256,7 +245,7 @@ static ErrorCode parse_term(Parser *p, ExprNode **out) {
  *        arg_list -> COMMA arg_tail | eps (rules 50, 51)
  *        arg_tail -> term arg_list | eps (rules 52, 53)
  *
- * On an error the caller frees the arguments parsed so far with free_arglist().
+ * On an error the caller frees the arguments parsed so far with ast_arglist_destroy().
  */
 static ErrorCode parse_args(Parser *p, ArgList *args) {
   if (peek_type(p) == TOKEN_RPAR) {  // rule 49
@@ -296,7 +285,7 @@ static ErrorCode parse_call(Parser *p, const char *name, int line, ExprNode **ou
     err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
   }
   if (err != ERR_OK) {
-    free_arglist(&args);
+    ast_arglist_destroy(&args);
     return err;
   }
 
@@ -304,16 +293,13 @@ static ErrorCode parse_call(Parser *p, const char *name, int line, ExprNode **ou
   int list_count = 0;
   err = ast_arglists_add(&lists, &list_count, args);
   if (err != ERR_OK) {
-    free_arglist(&args);
+    ast_arglist_destroy(&args);
     return err;
   }
 
   err = ast_expr_create_call(name, lists, list_count, line, out);
   if (err != ERR_OK) {
-    for (int i = 0; i < list_count; i++) {
-      free_arglist(&lists[i]);
-    }
-    free(lists);
+    ast_arglists_destroy(lists, list_count);
   }
   return err;
 }
@@ -721,13 +707,16 @@ static ErrorCode parse_program(Parser *p, Program *program) {
 }
 
 ErrorCode llparser_parse(FILE *input, Program **program) {
+  if (input == NULL || program == NULL) {
+    return ERR_INTERNAL;
+  }
   *program = NULL;
 
   Parser parser;
   parser.input = input;
   parser.rule = EOL_EXPR;
 
-  Program *result;
+  Program *result = NULL;
   TRY(ast_program_create(&result));
 
   ErrorCode err = parse_program(&parser, result);
