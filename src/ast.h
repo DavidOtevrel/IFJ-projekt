@@ -551,6 +551,18 @@ ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node);
  */
 ErrorCode ast_arglists_add(ArgList** arg_lists, int* arg_list_count, ArgList argument_list);
 
+// Parts addition function
+
+/**
+ * @brief adds a part to an array of parts of an interpolated string
+ *
+ * @param[in,out] parts array of parts
+ * @param[in,out] part_count number of parts in the array
+ * @param[in] part expression (root of the expression tree), taken over by the array
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+ErrorCode ast_parts_add(ExprNode*** parts, int* part_count, ExprNode* part);
+
 /**
  * @brief adds a guard expression to an array of guards of a for statement
  *
@@ -581,6 +593,33 @@ ErrorCode ast_block_add(Block* block, StmtNode* stmt_node);
  */
 ErrorCode ast_program_add_func(Program* program, FuncDef* func);
 
+// Argument destroy functions
+
+/**
+ * @brief frees all arguments in an argument list and zeroes it
+ * 
+ * @param[in, out] arg_list argument list, NULL is allowed
+ */
+void ast_arglist_destroy(ArgList* arg_list);
+
+/**
+ * @brief frees all argument lists and the array itself
+ *
+ * @param[in] arg_lists array of argument lists, NULL is allowed
+ * @param[in] arg_list_count number of argument lists in the array
+ */
+void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
+
+// Parts destroy function
+
+/**
+ * @brief frees all parts and the array itself
+ *
+ * @param[in] parts array of parts, NULL is allowed
+ * @param[in] part_count number of parts in the array
+ */
+void ast_parts_destroy(ExprNode** parts, int part_count);
+
 // Expression tree destroy function
 
 /**
@@ -599,18 +638,6 @@ void ast_expr_destroy(ExprNode* expr_node);
  * @param[in] stmt_node statement, NULL is allowed
  */
 void ast_stmt_destroy(StmtNode* stmt_node);
-
-/**
- * @brief frees the contents of an argument list and zeroes it
- * 
- * @param[in] arg_list argument list
- */
-void ast_arglist_destroy(ArgList* arg_list);
-
-/**
- * @brief frees each argument list, and the structure itself
- */
-void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
 
 /**
  * @brief frees the block including all its statements
@@ -632,14 +659,5 @@ void ast_func_destroy(FuncDef* func);
  * @param[in] program program, NULL is allowed
  */
 void ast_program_destroy(Program* program);
-
-// Expression tree debug function
-
-/**
- * @brief dumps the expression tree to stderr (for debugging)
- *
- * @param[in] expr_node root of the tree, NULL is allowed
- */
-void ast_expr_dump(const ExprNode* expr_node);
 
 #endif  // AST_H
