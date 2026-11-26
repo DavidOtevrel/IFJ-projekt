@@ -63,11 +63,21 @@ static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
     return error_code;
   }
 
-  if (expr_node->data.kind_unary.operand->type == TYPE_INT ||
+  // -
+  if (expr_node->data.kind_unary.op == OP_NEG &&
+          expr_node->data.kind_unary.operand->type == TYPE_INT ||
       expr_node->data.kind_unary.operand->type == TYPE_DOUBLE) {  // uz zjisteny typ operandu
     expr_node->type = expr_node->data.kind_unary.operand->type;   // prenese se na unarni uzel
     return ERR_OK;
   }
+
+  // !
+  if (expr_node->data.kind_unary.op == OP_NOT &&
+      expr_node->data.kind_unary.operand->type == TYPE_BOOLEAN) {
+    expr_node->type = TYPE_BOOLEAN;
+    return ERR_OK;
+  }
+
   return ERR_TYPE;
 }
 
@@ -163,10 +173,7 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
 
   // == !=
   if (expr_node->data.kind_binary.op == OP_EQ || expr_node->data.kind_binary.op == OP_NE) {
-    // s boolem v zakladu nejde
-    if (expr_node->data.kind_binary.left_operand->type == TYPE_BOOLEAN ||
-        expr_node->data.kind_binary.right_operand->type == TYPE_BOOLEAN ||
-        expr_node->data.kind_binary.left_operand->type == TYPE_ANY ||
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_ANY ||
         expr_node->data.kind_binary.right_operand->type == TYPE_ANY ||
         expr_node->data.kind_binary.left_operand->type == TYPE_UNKNOWN ||
         expr_node->data.kind_binary.right_operand->type == TYPE_UNKNOWN) {
@@ -174,6 +181,7 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
     }
 
     // string a string = bool, int a int = bool, double a double = bool, unit a unit = bool
+    // bool a bool = bool
     if (expr_node->data.kind_binary.left_operand->type ==
         expr_node->data.kind_binary.right_operand->type) {
       expr_node->type = TYPE_BOOLEAN;
@@ -193,6 +201,17 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
       return ERR_OK;
     }
 
+    return ERR_TYPE;
+  }
+
+  // && ||
+  if (expr_node->data.kind_binary.op == OP_AND || expr_node->data.kind_binary.op == OP_OR) {
+    // bool a bool = bool
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_BOOLEAN &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_BOOLEAN) {
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
     return ERR_TYPE;
   }
 
@@ -232,7 +251,8 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
 
   if (expr_node->kind == KIND_INT || expr_node->kind == KIND_DOUBLE ||
       expr_node->kind == KIND_INT_TO_DOUBLE || expr_node->kind == KIND_STRING ||
-      expr_node->kind == KIND_UNIT) {  // explicitni literaly uz nastavene z ast
+      expr_node->kind == KIND_UNIT ||
+      expr_node->kind == KIND_BOOL) {  // explicitni literaly uz nastavene z ast
     return ERR_OK;                     // KIND_INT_TO_DOUBLE vytvari pouze semantika
   }
   if (expr_node->kind == KIND_UNARY) {
