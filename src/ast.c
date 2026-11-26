@@ -200,6 +200,24 @@ ErrorCode ast_expr_create_call(const char* name, ArgList* arg_lists, int arg_lis
   return ERR_OK;
 }
 
+ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode* else_expr,
+                             int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_IF;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_if.condition = condition;
+  new_node->data.kind_if.then_expr = then_expr;
+  new_node->data.kind_if.else_expr = else_expr;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
 ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, ArgList* arg_lists,
                                  int arg_list_count, int line, ExprNode** expr_node) {
   ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
@@ -303,6 +321,10 @@ void ast_expr_destroy(ExprNode* expr_node) {
     free(expr_node->data.kind_call.name);  // sym se neuvolnuje (vlastni symtable)
     ast_arglists_destroy(expr_node->data.kind_call.arg_lists,
                          expr_node->data.kind_call.arg_list_count);
+  } else if (expr_node->kind == KIND_IF) {
+    ast_expr_destroy(expr_node->data.kind_if.condition);
+    ast_expr_destroy(expr_node->data.kind_if.then_expr);
+    ast_expr_destroy(expr_node->data.kind_if.else_expr);
   } else if (expr_node->kind == KIND_MEMBER) {
     ast_expr_destroy(expr_node->data.kind_member.receiver);
     free(expr_node->data.kind_member.name);  // sym se neuvolnuje (vlastni symtable)
