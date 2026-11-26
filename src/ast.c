@@ -246,6 +246,23 @@ ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, ArgList* 
   return ERR_OK;
 }
 
+ErrorCode ast_expr_create_interp_string(ExprNode** parts, int part_count, int line,
+                                        ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_INTERP_STRING;
+  new_node->type = TYPE_STRING;
+  new_node->line = line;
+  new_node->data.kind_interp_string.parts = parts;
+  new_node->data.kind_interp_string.part_count = part_count;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
 // Argument addition functions
 
 ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node) {
@@ -273,6 +290,20 @@ ErrorCode ast_arglists_add(ArgList** arg_lists, int* arg_list_count, ArgList arg
   return ERR_OK;
 }
 
+// Parts addition function
+
+ErrorCode ast_parts_add(ExprNode*** parts, int* part_count, ExprNode* part) {
+  ExprNode** new_parts = (ExprNode**)realloc(*parts, (*part_count + 1) * sizeof(ExprNode*));
+  if (new_parts == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  *parts = new_parts;
+  (*parts)[*part_count] = part;
+  (*part_count)++;
+  return ERR_OK;
+}
+
 // Argument destroy functions
 
 void ast_arglist_destroy(ArgList* arg_list) {
@@ -297,6 +328,19 @@ void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count) {
     ast_arglist_destroy(&arg_lists[i]);
   }
   free(arg_lists);
+}
+
+// Parts destroy function
+
+void ast_parts_destroy(ExprNode** parts, int part_count) {
+  if (parts == NULL) {  // pro prazdne pole casti se nic nestane
+    return;
+  }
+
+  for (int i = 0; i < part_count; i++) {
+    ast_expr_destroy(parts[i]);
+  }
+  free(parts);
 }
 
 // Expression tree destroy function
@@ -330,6 +374,11 @@ void ast_expr_destroy(ExprNode* expr_node) {
     free(expr_node->data.kind_member.name);  // sym se neuvolnuje (vlastni symtable)
     ast_arglists_destroy(expr_node->data.kind_member.arg_lists,
                          expr_node->data.kind_member.arg_list_count);
+  } else if (expr_node->kind == KIND_INTERP_STRING) {
+    for (int i = 0; i < expr_node->data.kind_interp_string.part_count; i++) {
+      ast_expr_destroy(expr_node->data.kind_interp_string.parts[i]);
+    }
+    free(expr_node->data.kind_interp_string.parts);
   }
 
   free(expr_node);
