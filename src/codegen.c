@@ -808,7 +808,7 @@ static void codegen_generate_builtin(ExprNode* node) {
             codegen_gen_pushs("GF@builtin_tmp");
             codegen_gen_jump("end", id);
 
-            // Nevlidní vstup
+            // Neplatný vstup
             codegen_gen_label("readint_invalid", id);
             codegen_gen_pushs("int@0");
 
