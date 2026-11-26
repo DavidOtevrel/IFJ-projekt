@@ -375,10 +375,8 @@ void ast_expr_destroy(ExprNode* expr_node) {
     ast_arglists_destroy(expr_node->data.kind_member.arg_lists,
                          expr_node->data.kind_member.arg_list_count);
   } else if (expr_node->kind == KIND_INTERP_STRING) {
-    for (int i = 0; i < expr_node->data.kind_interp_string.part_count; i++) {
-      ast_expr_destroy(expr_node->data.kind_interp_string.parts[i]);
-    }
-    free(expr_node->data.kind_interp_string.parts);
+    ast_parts_destroy(expr_node->data.kind_interp_string.parts,
+                      expr_node->data.kind_interp_string.part_count);
   }
 
   free(expr_node);
