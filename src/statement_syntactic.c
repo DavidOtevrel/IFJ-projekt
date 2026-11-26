@@ -322,11 +322,6 @@ static ErrorCode parse_call(Parser *p, const char *name, int line, ExprNode **ou
  * @brief expr_or_call -> IDENTIFIER id_expr_or_call_tail | expr_not_id (rules 44, 45)
  *        id_expr_or_call_tail -> LPAR args RPAR | expr_after_id (rules 46, 47)
  *
- * The whole expression is parsed by expression_syntactic(). The only thing decided here is
- * a call: expression_syntactic() cannot parse 'id (' and stops with ERR_SYNTAX before the '('
- * is read, so the '(' is still the next token and the identifier (peeked and kept in a variable
- * node, which ast.c creates with its own copy of the name) is the name of the called function.
- *
  * @param[in,out] p parser
  * @param[out] out call or expression
  *
