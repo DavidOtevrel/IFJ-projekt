@@ -83,19 +83,9 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
     // link returned symbol to AST node
     func_node->sym = func_sym;
 
-    // add every paramlist and param to function's symtable entry
-    for (size_t l = 0; l < func_node->param_lists.list_count; l++) {
-      err = symtable_func_add_param_list(func_sym);
-      if (err != ERR_OK) return err;
-
-      const ParamList* list = &func_node->param_lists.lists[l];
-      for (size_t p = 0; p < list->param_count; p++) {
-        const Param* param = &list->params[p];
-        err =
-            symtable_func_add_param(func_sym, param->name, param->type);  // internally checks redef
-        if (err != ERR_OK) return err;
-      }
-    }
+    // validate and transfer ownership of ParamLists
+    err = symtable_func_take_params(func_sym, &func_node->param_lists);
+    if (err != ERR_OK) return err;
   }
 
   if (!main_found) return ERR_UNDEF;

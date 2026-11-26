@@ -151,13 +151,13 @@ static ErrorCode insert_builtins(SymTable* table) {
     if (err != ERR_OK) return err;
 
     // each builtin has only one paramlist
-    err = symtable_func_add_param_list(func_sym);
+    ParamList* list = NULL;
+    err = paramlists_add_empty(&func_sym->data.func.param_lists, &list);
     if (err != ERR_OK) return err;
 
     // add each param
     for (size_t j = 0; builtins[i].params[j].name != NULL; j++) {
-      err =
-          symtable_func_add_param(func_sym, builtins[i].params[j].name, builtins[i].params[j].type);
+      err = paramlist_add_param(list, builtins[i].params[j].name, builtins[i].params[j].type);
       if (err != ERR_OK) return err;
     }
 
@@ -552,43 +552,6 @@ ErrorCode symtable_scope_pop(SymTable* table) {
   return ERR_OK;
 }
 
-ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
-  if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
-  FuncData* fdata = &func_symbol->data.func;
-
-  return paramlists_add_empty(&fdata->param_lists, NULL);
-}
-
-ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
-  if (!func_symbol || func_symbol->kind != SYM_FUNC ||
-      func_symbol->data.func.param_lists.list_count == 0 || !name) {
-    return ERR_INTERNAL;
-  }
-
-  FuncData* fdata = &func_symbol->data.func;
-
-  // check if name doesnt already exist in any ParamList
-  for (size_t i = 0; i < fdata->param_lists.list_count; i++) {
-    const ParamList* list = &fdata->param_lists.lists[i];
-    for (size_t j = 0; j < list->param_count; j++) {
-      if (strcmp(list->params[j].name, name) == 0) {
-        return ERR_REDEF;
-      }
-    }
-  }
-
-  // check if name collides with existing extension reciever (EXTKW)
-  if (fdata->is_extension) {
-    if (strcmp(fdata->receiver.name, name) == 0) {
-      return ERR_REDEF;
-    }
-  }
-
-  // append new parameter to the last paramlist
-  ParamList* last_list = &fdata->param_lists.lists[fdata->param_lists.list_count - 1];
-  return paramlist_add_param(last_list, name, type);
-}
-
 ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) {
   if (!func_symbol || func_symbol->kind != SYM_FUNC || !src_lists) return ERR_INTERNAL;
 
@@ -619,7 +582,7 @@ ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) 
     }
   }
 
-  // transfer ownership from AST FuncDef -> SymTable FuncData
+  // transfer ownership from AST FuncDef to SymTable FuncData
   fdata->param_lists = *src_lists;
   // zero in AST FuncDef
   *src_lists = (ParamLists){0};
