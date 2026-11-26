@@ -292,7 +292,21 @@ static TableTerminalClass token_to_terminal_class(TokenType type, bool prev_oper
     case TOKEN_INT_LITERAL:
     case TOKEN_DOUBLE_LITERAL:
     case TOKEN_STRING_LITERAL:
+    case TOKEN_KW_TRUE:
+    case TOKEN_KW_FALSE:
       return TCLASS_ID;
+
+    // !
+    case TOKEN_NOT:
+      return TCLASS_NOT;
+
+    // &&
+    case TOKEN_AND:
+      return TCLASS_AND;
+
+    // ||
+    case TOKEN_OR:
+      return TCLASS_OR;
 
     // $
     default:
@@ -345,6 +359,15 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
     case TOKEN_NEQ:
       *op = OP_NE;
       return ERR_OK;
+    case TOKEN_NOT:
+      *op = OP_NOT;
+      return ERR_OK;
+    case TOKEN_AND:
+      *op = OP_AND;
+      return ERR_OK;
+    case TOKEN_OR:
+      *op = OP_OR;
+      return ERR_OK;
     default:
       return ERR_SYNTAX;
   }
@@ -358,6 +381,7 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
 // 2 prvky
 // 1:  E -> -E
 // 13: E -> ()
+// 15: E -> !E
 
 // 3 prvky
 // 2:  E -> E * E
@@ -371,6 +395,8 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
 // 10: E -> E == E
 // 11: E -> E != E
 // 12: E -> (E)
+// 16: E -> E && E
+// 17: E -> E || E
 
 /**
  * @brief reduces elements above the topmost handle element into one expression node element
@@ -430,17 +456,23 @@ static ErrorCode reduce(Stack* stack) {
       error_code =
           ast_expr_create_string(stack->top->data.elem_terminal.token.str,
                                  stack->top->data.elem_terminal.token.line, &new_expr_node);
+    } else if (stack->top->data.elem_terminal.token.type == TOKEN_KW_TRUE) {
+      error_code =
+          ast_expr_create_bool(true, stack->top->data.elem_terminal.token.line, &new_expr_node);
+    } else if (stack->top->data.elem_terminal.token.type == TOKEN_KW_FALSE) {
+      error_code =
+          ast_expr_create_bool(false, stack->top->data.elem_terminal.token.line, &new_expr_node);
     }
   } else if (elem_count == 2 && reduce_elems[0].kind == ELEM_TERMINAL &&
-             reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_NEG &&
-             reduce_elems[1].kind == ELEM_EXPR_NODE) {  // 1: E -> -E
-
-    Operator op_neg;
-    error_code =
-        token_to_operator(reduce_elems[0].data.elem_terminal.token.type, TCLASS_NEG, &op_neg);
+             (reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_NEG ||
+              reduce_elems[0].data.elem_terminal.terminal_class == TCLASS_NOT) &&
+             reduce_elems[1].kind == ELEM_EXPR_NODE) {  // 1: E -> -E, 15: E -> !E
+    Operator unary_op;
+    error_code = token_to_operator(reduce_elems[0].data.elem_terminal.token.type,
+                                   reduce_elems[0].data.elem_terminal.terminal_class, &unary_op);
     if (error_code == ERR_OK) {
       error_code =
-          ast_expr_create_unary(op_neg, reduce_elems[1].data.elem_expr_node.expr_node,
+          ast_expr_create_unary(unary_op, reduce_elems[1].data.elem_expr_node.expr_node,
                                 reduce_elems[0].data.elem_terminal.token.line, &new_expr_node);
     }
   } else if (elem_count == 2 && reduce_elems[0].kind == ELEM_TERMINAL &&
@@ -453,7 +485,8 @@ static ErrorCode reduce(Stack* stack) {
   } else if (elem_count == 3 && reduce_elems[0].kind == ELEM_EXPR_NODE &&
              reduce_elems[1].kind == ELEM_TERMINAL &&
              reduce_elems[1].data.elem_terminal.terminal_class != TCLASS_NEG &&
-             reduce_elems[2].kind == ELEM_EXPR_NODE) {  // 2-11: E -> E binary_op E
+             reduce_elems[1].data.elem_terminal.terminal_class != TCLASS_NOT &&
+             reduce_elems[2].kind == ELEM_EXPR_NODE) {  // 2-11, 16-17: E -> E binary_op E
 
     Operator binary_op;
     error_code = token_to_operator(reduce_elems[1].data.elem_terminal.token.type,
