@@ -1146,6 +1146,9 @@ static Token scan_token(FILE *input, EOLRule rule) {
           syntax_error_at(eol_line, "an unfinished expression cannot continue on the next line");
         }
         eff = EOL_REQUIRED;  // only the line end is returned, other tokens pass (see read_token())
+      } else if (rule ==
+                 EOL_BODY) {  // only the line end is returned, other tokens pass (see read_token())
+        eff = EOL_REQUIRED;   // the line end after '=' is always returned (last token is '=')
       }
 
       if (eff == EOL_FORBIDDEN)  // line end not allowed here
@@ -1430,6 +1433,9 @@ static void check_peek_rule(EOLRule rule) {
       }
       return;
     }
+  }
+  if (peeked_rule == EOL_BODY && peeked_token.type != TOKEN_EOL) {
+    return;  // one-line body: the token is not a line end, so it can be read again with EOL_EXPR
   }
 
   internal_error_msg(
