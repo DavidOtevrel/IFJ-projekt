@@ -26,8 +26,8 @@ static ErrorCode validate_main_signature(const FuncDef* func_node) {
   if (func_node->has_receiver) return ERR_ARGS;
 
   // @main cannot have any params
-  for (int i = 0; i < func_node->param_list_count; i++) {
-    if (func_node->param_lists[i].param_count > 0) return ERR_ARGS;
+  for (size_t i = 0; i < func_node->param_lists.list_count; i++) {
+    if (func_node->param_lists.lists[i].param_count > 0) return ERR_ARGS;
   }
 
   // if @main has explicit return, it must be Unit
@@ -83,19 +83,9 @@ static ErrorCode pass_register_functions(Program* program, SymTable* table) {
     // link returned symbol to AST node
     func_node->sym = func_sym;
 
-    // add every paramlist and param to function's symtable entry
-    for (int l = 0; l < func_node->param_list_count; l++) {
-      err = symtable_func_add_param_list(func_sym);
-      if (err != ERR_OK) return err;
-
-      const ParamList* list = &func_node->param_lists[l];
-      for (size_t p = 0; p < list->param_count; p++) {
-        const Param* param = &list->params[p];
-        err =
-            symtable_func_add_param(func_sym, param->name, param->type);  // internally checks redef
-        if (err != ERR_OK) return err;
-      }
-    }
+    // validate and transfer ownership of ParamLists
+    err = symtable_func_take_params(func_sym, &func_node->param_lists);
+    if (err != ERR_OK) return err;
   }
 
   if (!main_found) return ERR_UNDEF;

@@ -35,19 +35,6 @@ typedef struct VarData {
 
 /* ==== Function symbol data ==== */
 
-/** @brief a single parameter */
-typedef struct Param {
-  char* name;
-  DataType type;
-} Param;
-
-/** @brief parameter list with parentheses (PARAMLISTS extension) */
-typedef struct ParamList {
-  Param* params;
-  size_t param_capacity;
-  size_t param_count;
-} ParamList;
-
 /** @brief state of return type analysis for a function */
 typedef enum AnalysisState {
   ANALYSIS_NONE = 0,     // header known
@@ -86,9 +73,7 @@ typedef struct FuncData {
   BuiltinId builtin;  // BI_NONE user created functions
 
   // PARAMLISTS
-  ParamList* lists;
-  size_t list_capacity;
-  size_t list_count;
+  ParamLists param_lists;
 
   // EXTKW
   bool is_extension;
@@ -243,22 +228,14 @@ Symbol* symtable_current_func(const SymTable* table);
 /* ==== Function header analysis (PARAMLISTS) ==== */
 
 /**
- * @brief starts a new parameter list - one per each "()"
- *
- * @param[in,out] func_symbol symbol of the function (SYM_FUNC)
- * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ * @brief validates all Params and transfers ownership of ParamLists from AST FuncDef to SymTable FuncData
+ * @param[in,out] func_symbol symbol of function to receive ParamLists
+ * @param[in] src_lists FuncDef's ParamLists to transfer
+ * @return  ERR_OK on success
+ *          ERR_REDEF if any Param is a redefinition (betwen Params across all lists or with ext receiver)
+ *          ERR_INTERNAL on invalid args
  */
-ErrorCode symtable_func_add_param_list(Symbol* func_symbol);
-
-/**
- * @brief appends a parameter to the most recently started parameter list
- *
- * @param[in,out] func_symbol symbol of the function (SYM_FUNC)
- * @param[in] name parameter name (copied)
- * @param[in] type parameter type
- * @return ERR_OK on success, ERR_REDEF if param collides with any other param across lists or ext receiver, ERR_INTERNAL on alloc failure
- */
-ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type);
+ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists);
 
 /* ==== Extension methods (EXTKW) ==== */
 

@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <deque>
 #include <string>
 #include <utility>
 #include <vector>
 
 extern "C" {
+#include "ast.h"
 #include "statement_semantic.h"
 }
 
@@ -14,22 +14,14 @@ namespace {
 using ParamSpec = std::pair<const char*, DataType>;
 using ParamListsSpec = std::vector<std::vector<ParamSpec>>;
 
-// Minimal RAII builder for a skeleton Program AST without relying on ast_*_create().
+// Minimal RAII builder for a skeleton Program AST using ast_*_create() and types.h helpers.
 class MockProgram {
  public:
-  MockProgram() {
-    unit_expr_.kind = KIND_UNIT;
-    unit_expr_.type = TYPE_UNKNOWN;
-    unit_expr_.line = 1;
+  MockProgram() { EXPECT_EQ(ast_program_create(&program_), ERR_OK); }
+  ~MockProgram() { ast_program_destroy(program_); }
 
-    unit_stmt_.kind = STMT_EXPR;
-    unit_stmt_.line = 1;
-    unit_stmt_.data.stmt_expr.expr = &unit_expr_;
-
-    unit_stmt_ptr_ = &unit_stmt_;
-    dummy_body_.statements = &unit_stmt_ptr_;
-    dummy_body_.statement_count = 1;
-  }
+  MockProgram(const MockProgram&) = delete;
+  MockProgram& operator=(const MockProgram&) = delete;
 
   FuncDef* addMain(const char* name = "main", DataType ret = TYPE_UNIT,
                    const ParamListsSpec& param_lists = {{}}) {
@@ -48,69 +40,96 @@ class MockProgram {
                            param_lists, ret);
   }
 
-  Program* get() {
-    program_.functions = func_ptrs_.empty() ? nullptr : func_ptrs_.data();
-    program_.function_count = static_cast<int>(func_ptrs_.size());
-    return &program_;
-  }
+  Program* get() { return program_; }
 
  private:
-  char* intern(const char* s) {
-    strings_.emplace_back(s);
-    return strings_.back().data();
+  static Block* makeDummyBody(int line) {
+    ExprNode* unit_expr = nullptr;
+    if (ast_expr_create_unit(line, &unit_expr) != ERR_OK) {
+      ADD_FAILURE() << "ast_expr_create_unit failed";
+      return nullptr;
+    }
+
+    StmtNode* unit_stmt = nullptr;
+    if (ast_stmt_create_expr(unit_expr, line, &unit_stmt) != ERR_OK) {
+      ast_expr_destroy(unit_expr);
+      ADD_FAILURE() << "ast_stmt_create_expr failed";
+      return nullptr;
+    }
+
+    Block* body = nullptr;
+    if (ast_block_create(&body) != ERR_OK) {
+      ast_stmt_destroy(unit_stmt);
+      ADD_FAILURE() << "ast_block_create failed";
+      return nullptr;
+    }
+
+    if (ast_block_add(body, unit_stmt) != ERR_OK) {
+      ast_stmt_destroy(unit_stmt);
+      ast_block_destroy(body);
+      ADD_FAILURE() << "ast_block_add failed";
+      return nullptr;
+    }
+
+    return body;
   }
 
   FuncDef* addFuncInternal(const char* name, bool is_main, bool has_recv, const char* recv_name,
-                           DataType recv_type, const ParamListsSpec& param_lists, DataType ret) {
-    FuncDef fn{};
-    fn.name = intern(name);
-    fn.line = next_line_++;
-    fn.is_main = is_main;
-    fn.sym = nullptr;
-    fn.has_receiver = has_recv;
-    if (has_recv) {
-      fn.receiver.name = intern(recv_name);
-      fn.receiver.type = recv_type;
-    }
-    fn.return_type = ret;
-    fn.body = &dummy_body_;
+                           DataType recv_type, const ParamListsSpec& param_lists_spec,
+                           DataType ret) {
+    int line = next_line_++;
 
-    if (!param_lists.empty()) {
-      auto& lists_vec = param_list_storage_.emplace_back();
-      lists_vec.reserve(param_lists.size());
-      for (const auto& list_spec : param_lists) {
-        auto& params_vec = param_storage_.emplace_back();
-        params_vec.reserve(list_spec.size());
-        for (const auto& [p_name, p_type] : list_spec) {
-          params_vec.push_back(Param{intern(p_name), p_type});
-        }
-        ParamList pl{};
-        pl.params = params_vec.empty() ? nullptr : params_vec.data();
-        pl.param_count = params_vec.size();
-        pl.param_capacity = params_vec.size();
-        lists_vec.push_back(pl);
+    Block* body = makeDummyBody(line);
+    if (body == nullptr) {
+      return nullptr;
+    }
+
+    ParamLists plists{nullptr, 0, 0};
+    for (const auto& list_spec : param_lists_spec) {
+      ParamList* list = nullptr;
+      if (paramlists_add_empty(&plists, &list) != ERR_OK) {
+        paramlists_destroy(&plists);
+        ast_block_destroy(body);
+        ADD_FAILURE() << "paramlists_add_empty failed";
+        return nullptr;
       }
-      fn.param_lists = lists_vec.data();
-      fn.param_list_count = static_cast<int>(lists_vec.size());
+      for (const auto& [p_name, p_type] : list_spec) {
+        if (paramlist_add_param(list, p_name, p_type) != ERR_OK) {
+          paramlists_destroy(&plists);
+          ast_block_destroy(body);
+          ADD_FAILURE() << "paramlist_add_param failed";
+          return nullptr;
+        }
+      }
     }
 
-    funcs_.push_back(fn);
-    FuncDef* ptr = &funcs_.back();
-    func_ptrs_.push_back(ptr);
-    return ptr;
+    std::string recv_buf;
+    Param receiver{};
+    const Param* receiver_ptr = nullptr;
+    if (has_recv) {
+      recv_buf = recv_name;
+      receiver = Param{recv_buf.data(), recv_type};
+      receiver_ptr = &receiver;
+    }
+
+    FuncDef* func = nullptr;
+    if (ast_func_create(name, is_main, receiver_ptr, plists, ret, body, line, &func) != ERR_OK) {
+      paramlists_destroy(&plists);
+      ast_block_destroy(body);
+      ADD_FAILURE() << "ast_func_create failed";
+      return nullptr;
+    }
+
+    if (ast_program_add_func(program_, func) != ERR_OK) {
+      ast_func_destroy(func);
+      ADD_FAILURE() << "ast_program_add_func failed";
+      return nullptr;
+    }
+
+    return func;
   }
 
-  ExprNode unit_expr_{};
-  StmtNode unit_stmt_{};
-  StmtNode* unit_stmt_ptr_ = nullptr;
-  Block dummy_body_{};
-
-  std::deque<std::string> strings_;
-  std::deque<std::vector<Param>> param_storage_;
-  std::deque<std::vector<ParamList>> param_list_storage_;
-  std::deque<FuncDef> funcs_;
-  std::vector<FuncDef*> func_ptrs_;
-  Program program_{};
+  Program* program_ = nullptr;
   int next_line_ = 1;
 };
 
@@ -168,12 +187,12 @@ TEST_F(StatementSemanticTest, ValidMainAndRegularFunctionsInserted) {
   EXPECT_FALSE(sym->data.func.is_main);
   EXPECT_EQ(sym->data.func.return_type, TYPE_DOUBLE);
   EXPECT_TRUE(sym->data.func.return_explicit);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  ASSERT_EQ(sym->data.func.lists[0].param_count, 2u);
-  EXPECT_STREQ(sym->data.func.lists[0].params[0].name, "a");
-  EXPECT_EQ(sym->data.func.lists[0].params[0].type, TYPE_INT);
-  EXPECT_STREQ(sym->data.func.lists[0].params[1].name, "b");
-  EXPECT_EQ(sym->data.func.lists[0].params[1].type, TYPE_DOUBLE);
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[0].param_count, 2u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[0].name, "a");
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].params[0].type, TYPE_INT);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[1].name, "b");
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].params[1].type, TYPE_DOUBLE);
 
   ASSERT_EQ(symtable_lookup_func(table, "inferred", &sym), ERR_OK);
   EXPECT_EQ(inferred_fn->sym, sym);
@@ -193,20 +212,20 @@ TEST_F(StatementSemanticTest, ValidParamListsInserted) {
 
   Symbol* sym = nullptr;
   ASSERT_EQ(symtable_lookup_func(table, "answer", &sym), ERR_OK);
-  EXPECT_EQ(sym->data.func.list_count, 0u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 0u);
 
   ASSERT_EQ(symtable_lookup_func(table, "answerParens", &sym), ERR_OK);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  EXPECT_EQ(sym->data.func.lists[0].param_count, 0u);
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].param_count, 0u);
 
   ASSERT_EQ(symtable_lookup_func(table, "offset", &sym), ERR_OK);
-  ASSERT_EQ(sym->data.func.list_count, 2u);
-  EXPECT_EQ(sym->data.func.lists[0].param_count, 0u);
-  ASSERT_EQ(sym->data.func.lists[1].param_count, 1u);
-  EXPECT_STREQ(sym->data.func.lists[1].params[0].name, "v");
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 2u);
+  EXPECT_EQ(sym->data.func.param_lists.lists[0].param_count, 0u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[1].param_count, 1u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[1].params[0].name, "v");
 
   ASSERT_EQ(symtable_lookup_func(table, "add3", &sym), ERR_OK);
-  EXPECT_EQ(sym->data.func.list_count, 3u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 3u);
 }
 
 TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
@@ -226,7 +245,7 @@ TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
   EXPECT_TRUE(sym->data.func.is_extension);
   EXPECT_STREQ(sym->data.func.receiver.name, "v");
   EXPECT_EQ(sym->data.func.receiver.type, TYPE_INT);
-  EXPECT_EQ(sym->data.func.list_count, 0u);
+  EXPECT_EQ(sym->data.func.param_lists.list_count, 0u);
 
   ASSERT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "twice", &sym), ERR_OK);
   EXPECT_EQ(dbl_twice->sym, sym);
@@ -234,9 +253,9 @@ TEST_F(StatementSemanticTest, ValidExtensionMethodsInserted) {
 
   ASSERT_EQ(symtable_find_ext(table, TYPE_INT, "plus", &sym), ERR_OK);
   EXPECT_EQ(int_plus->sym, sym);
-  ASSERT_EQ(sym->data.func.list_count, 1u);
-  ASSERT_EQ(sym->data.func.lists[0].param_count, 1u);
-  EXPECT_STREQ(sym->data.func.lists[0].params[0].name, "other");
+  ASSERT_EQ(sym->data.func.param_lists.list_count, 1u);
+  ASSERT_EQ(sym->data.func.param_lists.lists[0].param_count, 1u);
+  EXPECT_STREQ(sym->data.func.param_lists.lists[0].params[0].name, "other");
 
   ASSERT_EQ(symtable_lookup_func(table, "twice", &sym), ERR_OK);
   EXPECT_FALSE(sym->data.func.is_extension);

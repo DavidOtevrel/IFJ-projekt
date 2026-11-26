@@ -63,16 +63,7 @@ static void symbol_destroy(Symbol* symbol) {
     FuncData* function = &symbol->data.func;
     free(function->label);
 
-    for (size_t i = 0; i < function->list_count; i++) {
-      ParamList* list = &function->lists[i];
-
-      for (size_t j = 0; j < list->param_count; j++) {
-        free(list->params[j].name);
-      }
-
-      free(list->params);
-    }
-    free(function->lists);
+    paramlists_destroy(&function->param_lists);
 
     for (size_t i = 0; i < function->local_count; i++) {
       symbol_destroy(function->locals[i]);
@@ -160,13 +151,13 @@ static ErrorCode insert_builtins(SymTable* table) {
     if (err != ERR_OK) return err;
 
     // each builtin has only one paramlist
-    err = symtable_func_add_param_list(func_sym);
+    ParamList* list = NULL;
+    err = paramlists_add_empty(&func_sym->data.func.param_lists, &list);
     if (err != ERR_OK) return err;
 
     // add each param
     for (size_t j = 0; builtins[i].params[j].name != NULL; j++) {
-      err =
-          symtable_func_add_param(func_sym, builtins[i].params[j].name, builtins[i].params[j].type);
+      err = paramlist_add_param(list, builtins[i].params[j].name, builtins[i].params[j].type);
       if (err != ERR_OK) return err;
     }
 
@@ -561,65 +552,40 @@ ErrorCode symtable_scope_pop(SymTable* table) {
   return ERR_OK;
 }
 
-ErrorCode symtable_func_add_param_list(Symbol* func_symbol) {
-  if (!func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
+ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) {
+  if (!func_symbol || func_symbol->kind != SYM_FUNC || !src_lists) return ERR_INTERNAL;
+
   FuncData* fdata = &func_symbol->data.func;
+  if (fdata->param_lists.lists != NULL || fdata->param_lists.list_count != 0) return ERR_INTERNAL;
 
-  // grow ParamList* lists if needed
-  if (fdata->list_count >= fdata->list_capacity) {
-    size_t new_cap = fdata->list_capacity == 0 ? 4 : fdata->list_capacity * 2;
-    ParamList* tmp = realloc(fdata->lists, new_cap * sizeof(ParamList));
-    if (!tmp) return ERR_INTERNAL;
-    fdata->lists = tmp;
-    fdata->list_capacity = new_cap;
-  }
+  // go through each Param across lists
+  for (size_t a_idx = 0; a_idx < src_lists->list_count; a_idx++) {
+    const ParamList* list_a = &src_lists->lists[a_idx];
+    for (size_t a_param_idx = 0; a_param_idx < list_a->param_count; a_param_idx++) {
+      const char* a_param_name = list_a->params[a_param_idx].name;
+      if (!a_param_name) return ERR_INTERNAL;
 
-  // insert new empty ParamList
-  fdata->lists[fdata->list_count++] =
-      (ParamList){.params = NULL, .param_capacity = 0, .param_count = 0};
-  return ERR_OK;
-}
+      // check if name collides with existing extension reciever (EXTKW)
+      if (fdata->is_extension) {
+        if (strcmp(fdata->receiver.name, a_param_name) == 0) return ERR_REDEF;
+      }
 
-ErrorCode symtable_func_add_param(Symbol* func_symbol, const char* name, DataType type) {
-  if (!func_symbol || func_symbol->kind != SYM_FUNC || func_symbol->data.func.list_count == 0 ||
-      !name)
-    return ERR_INTERNAL;
-  FuncData* fdata = &func_symbol->data.func;
-
-  // check if name doesnt already exist in any ParamList
-  for (size_t i = 0; i < fdata->list_count; i++) {
-    const ParamList* list = &fdata->lists[i];
-    for (size_t j = 0; j < list->param_count; j++) {
-      if (strcmp(list->params[j].name, name) == 0) {
-        return ERR_REDEF;
+      // check if currently checked Param collides with any preceding Params (across previous+current lists)
+      for (size_t b_idx = 0; b_idx <= a_idx; b_idx++) {
+        const ParamList* list_b = &src_lists->lists[b_idx];
+        size_t b_end = (a_idx == b_idx) ? a_param_idx : list_b->param_count;
+        for (size_t b_param_idx = 0; b_param_idx < b_end; b_param_idx++) {
+          const char* b_param_name = list_b->params[b_param_idx].name;
+          if (strcmp(b_param_name, a_param_name) == 0) return ERR_REDEF;
+        }
       }
     }
   }
 
-  // check if name collides with existing extension reciever (EXTKW)
-  if (fdata->is_extension) {
-    if (strcmp(fdata->receiver.name, name) == 0) {
-      return ERR_REDEF;
-    }
-  }
-
-  ParamList* last_list = &fdata->lists[fdata->list_count - 1];
-  // grow Param* params if needed
-  if (last_list->param_count >= last_list->param_capacity) {
-    size_t new_cap = last_list->param_capacity == 0 ? 4 : last_list->param_capacity * 2;
-    Param* tmp = realloc(last_list->params, new_cap * sizeof(Param));
-    if (!tmp) return ERR_INTERNAL;
-    last_list->params = tmp;
-    last_list->param_capacity = new_cap;
-  }
-
-  // alloc+copy the name
-  char* name_copy = malloc(strlen(name) + 1);
-  if (!name_copy) return ERR_INTERNAL;
-  strcpy(name_copy, name);
-
-  // insert new Param with copied values
-  last_list->params[last_list->param_count++] = (Param){.name = name_copy, .type = type};
+  // transfer ownership from AST FuncDef to SymTable FuncData
+  fdata->param_lists = *src_lists;
+  // zero in AST FuncDef
+  *src_lists = (ParamLists){0};
   return ERR_OK;
 }
 
@@ -653,8 +619,8 @@ ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
   }
 
   // insert params
-  for (size_t i = 0; i < fdata->list_count; i++) {
-    ParamList* list = &fdata->lists[i];
+  for (size_t i = 0; i < fdata->param_lists.list_count; i++) {
+    ParamList* list = &fdata->param_lists.lists[i];
     for (size_t j = 0; j < list->param_count; j++) {
       const Param* param = &list->params[j];
       Symbol* out_sym = NULL;
@@ -887,10 +853,10 @@ static void print_symbol_data(const Symbol* s) {
           f->label ? f->label : "(null)", convert_analysis_state_enum(f->analysis_state),
           convert_builtin_id_enum(f->builtin), f->is_main, f->is_extension,
           f->receiver.name ? f->receiver.name : "(null)", convert_data_type_enum(f->receiver.type),
-          f->list_count);
+          f->param_lists.list_count);
 
-  for (size_t l = 0; l < f->list_count; l++) {
-    const ParamList* list = &f->lists[l];
+  for (size_t l = 0; l < f->param_lists.list_count; l++) {
+    const ParamList* list = &f->param_lists.lists[l];
     fprintf(stderr, "     │    [%zu] (%zu param(s)): (", l, list->param_count);
     for (size_t p = 0; p < list->param_count; p++) {
       fprintf(stderr, "%s%s: %s", p ? ", " : "",
