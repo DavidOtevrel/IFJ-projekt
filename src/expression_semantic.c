@@ -202,7 +202,7 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
  * @param[in] table symbol table
  * @return ERR_OK on success, ERR_UNDEF if the variable is not defined
  */
-static ErrorCode analyze_variable(ExprNode* expr_node, SymTable* table) {
+static ErrorCode analyze_variable(ExprNode* expr_node, const SymTable* table) {
   Symbol* found_sym = NULL;  // pro nalezeny symbol
 
   ErrorCode error_code = symtable_lookup_var(table, expr_node->data.kind_variable.name, &found_sym);
