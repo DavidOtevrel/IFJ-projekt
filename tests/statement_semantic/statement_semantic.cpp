@@ -872,12 +872,31 @@ TEST_F(VarDefinitions, RedefinitionInSameBlockReturnsRedef) {
   ExpectSemanticError(ERR_REDEF);
 }
 
-TEST_F(VarDefinitions, RedefiningFunctionParamInTopLevelBodyReturnsRedef) {
+TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
   AddFunc(make_minimal_main());
-  StmtNode* redef = make_var_def(true, "p", TYPE_INT, make_int_expr(5));
-  AddFunc(make_func("helper", false, {{"p", TYPE_INT}}, TYPE_UNIT, make_block({redef})));
 
-  ExpectSemanticError(ERR_REDEF);
+  StmtNode* shadow_p = make_var_def(true, "p", TYPE_STRING, make_string_expr("shadow"));
+  StmtNode* assign_p = make_assign("p", make_string_expr("updated"));
+  FuncDef* helper =
+      make_func("helper", false, {{"p", TYPE_INT}}, TYPE_UNIT, make_block({shadow_p, assign_p}));
+  AddFunc(helper);
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(shadow_p, TYPE_STRING, true);
+
+  // Lookup during assignment must resolve to the mutable shadowing variable, not the immutable param.
+  EXPECT_EQ(assign_p->data.stmt_assign.sym, shadow_p->data.stmt_var_def.sym);
+
+  // Both the original parameter and the shadowing body variable must exist as distinct locals.
+  ASSERT_NE(helper->sym, nullptr);
+  ASSERT_EQ(helper->sym->data.func.local_count, 2u);
+  Symbol* param_sym = helper->sym->data.func.locals[0];
+  ASSERT_NE(param_sym, nullptr);
+  EXPECT_TRUE(param_sym->data.var.is_param);
+  EXPECT_EQ(param_sym->data.var.type, TYPE_INT);
+  EXPECT_NE(shadow_p->data.stmt_var_def.sym, param_sym);
+  EXPECT_NE(assign_p->data.stmt_assign.sym, param_sym);
+  EXPECT_EQ(helper->sym->data.func.locals[1], shadow_p->data.stmt_var_def.sym);
 }
 
 TEST_F(VarDefinitions, ShadowingOuterVarInNestedBlocksSucceeds) {
