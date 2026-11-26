@@ -660,13 +660,4 @@ void ast_func_destroy(FuncDef* func);
  */
 void ast_program_destroy(Program* program);
 
-// Expression tree debug function
-
-/**
- * @brief dumps the expression tree to stderr (for debugging)
- *
- * @param[in] expr_node root of the tree, NULL is allowed
- */
-void ast_expr_dump(const ExprNode* expr_node);
-
 #endif  // AST_H
