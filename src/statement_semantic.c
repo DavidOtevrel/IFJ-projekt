@@ -174,7 +174,7 @@ ErrorCode analyze_stmt_var_def(StmtNode* stmt, SymTable* table) {
   if (err != ERR_OK) return err;
 
   DataType init_type = stmt->data.stmt_var_def.init->type;
-  if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_TYPE;
+  if (init_type == TYPE_UNKNOWN || init_type == TYPE_ANY) return ERR_INTERNAL;
 
   // 2) resolve type
   DataType var_type = stmt->data.stmt_var_def.type;
@@ -407,7 +407,7 @@ ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
         if (err == ERR_OK) {
           // 'one-line or multi-line block ending with expr has result of expr type'
           stmt_res.type = stmt->data.stmt_expr.expr->type;
-          if (stmt_res.type == TYPE_UNKNOWN || stmt_res.type == TYPE_ANY) return ERR_TYPE;
+          if (stmt_res.type == TYPE_UNKNOWN || stmt_res.type == TYPE_ANY) return ERR_INTERNAL;
         }
         break;
       case STMT_RETURN:
@@ -565,8 +565,8 @@ ErrorCode pass_analyze_bodies(Program* program, SymTable* table) {
 }
 
 ErrorCode statement_semantic(Program* program, SymTable** out_symtable) {
+  if (out_symtable) *out_symtable = NULL;
   if (!program || !out_symtable) return ERR_INTERNAL;
-  *out_symtable = NULL;
 
   SymTable* symtable = NULL;
   ErrorCode err = symtable_create(&symtable);  // starts at global scope with builtins inserted
