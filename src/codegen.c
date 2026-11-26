@@ -168,6 +168,20 @@ static void codegen_gen_add(const char* var, const char* symb1, const char* symb
   printf("ADD %s %s %s\n", var, symb1, symb2);
 }
 
+static void codegen_gen_bool2strs(void) {
+  int id = ++label_counter;
+  codegen_gen_bool(true);
+  codegen_gen_jumpifeqs("true_value", id);
+
+  codegen_gen_string("false");
+  codegen_gen_jump("end", id);
+
+  codegen_gen_label("true_value", id);
+  codegen_gen_string("true");
+
+  codegen_gen_label("end", id);
+}
+
 // Zavolá funkci codegen_generate_expression pro všechny argumenty volané funkce zleva doprava
 static void codegen_gen_call_arguments(ExprNode* node) {
   if (node->kind == KIND_CALL) {
@@ -459,17 +473,7 @@ void codegen_generate_expression(ExprNode* node) {
       } else if (parts[i]->type == TYPE_DOUBLE) {
         codegen_gen_float2strs();
       } else if (parts[i]->type == TYPE_BOOLEAN) {
-        int id = ++label_counter;
-        codegen_gen_bool(true);
-        codegen_gen_jumpifeqs("true_value", id);
-
-        codegen_gen_string("false");
-        codegen_gen_jump("end", id);
-
-        codegen_gen_label("true_value", id);
-        codegen_gen_string("true");
-
-        codegen_gen_label("end", id);
+        codegen_gen_bool2strs();
       } else if (parts[i]->type == TYPE_STRING) {
         // String už je řetězec, nemusí se převádět
       } else if (parts[i]->type == TYPE_UNIT) {
@@ -801,9 +805,10 @@ static void codegen_generate_builtin(ExprNode* node) {
       break;
     }
 
-      /*case BI_READBOOLEAN:
-
-            break;*/
+    case BI_READBOOLEAN:
+      codegen_gen_read("GF@builtin_tmp", "bool");
+      codegen_gen_pushs("GF@builtin_tmp");
+      break;
 
     case BI_TOSTR: {
       const ExprNode* arg = node->data.kind_call.arg_lists[0].arguments[0];
@@ -812,6 +817,8 @@ static void codegen_generate_builtin(ExprNode* node) {
         codegen_gen_int2strs();
       } else if (arg->type == TYPE_DOUBLE) {
         codegen_gen_float2strs();
+      } else if (arg->type == TYPE_BOOLEAN) {
+        codegen_gen_bool2strs();
       } else if (arg->type == TYPE_STRING) {
         // String už je řetězec, nemusí se převádět
       } else if (arg->type == TYPE_UNIT) {
