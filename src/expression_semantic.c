@@ -1,0 +1,241 @@
+/**
+ * IFJ26
+ * @file expression_semantic.c
+ *
+ * @brief implementation of semantic analysis of expressions
+ * 
+ * @author Anna Svačinová (xsvacia00)
+ */
+#include "expression_semantic.h"
+
+#include <stddef.h>
+
+#include "ast.h"
+#include "error.h"
+#include "symtable.h"
+
+// Int to double conversion function
+
+/**
+ * @brief converts int operands of a binary node to double
+ *
+ * @param[in,out] expr_node binary expression node
+ * @return ERR_OK on success, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode int_to_double(ExprNode* expr_node) {
+  if (expr_node->data.kind_binary.left_operand->type == TYPE_INT) {
+    ExprNode* new_node = NULL;  // pro novy uzel
+    ErrorCode error_code =
+        ast_expr_create_int_to_double(expr_node->data.kind_binary.left_operand, &new_node);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->data.kind_binary.left_operand = new_node;  // nahradime
+  }
+
+  if (expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+    ExprNode* new_node = NULL;  // pro novy uzel
+    ErrorCode error_code =
+        ast_expr_create_int_to_double(expr_node->data.kind_binary.right_operand, &new_node);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->data.kind_binary.right_operand = new_node;  // nahradime
+  }
+
+  return ERR_OK;
+}
+
+// Expression node analysis functions
+
+/**
+ * @brief analyzes a unary node
+ *
+ * @param[in,out] expr_node unary node
+ * @param[in] table symbol table
+ * @return ERR_OK on success, ERR_TYPE if the operand is not a number,
+ *         or an error code from operand analysis
+ */
+static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code = expression_semantic(expr_node->data.kind_unary.operand,
+                                             table);  // zanalyzuje operand
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  if (expr_node->data.kind_unary.operand->type == TYPE_INT ||
+      expr_node->data.kind_unary.operand->type == TYPE_DOUBLE) {  // uz zjisteny typ operandu
+    expr_node->type = expr_node->data.kind_unary.operand->type;   // prenese se na unarni uzel
+    return ERR_OK;
+  }
+  return ERR_TYPE;
+}
+
+/**
+ * @brief analyzes a binary node
+ *
+ * @param[in,out] expr_node binary node
+ * @param[in] table symbol table
+ * @return ERR_OK on success, ERR_TYPE on incompatible operand types,
+ *         ERR_INTERNAL on unknown operator or on alloc failure,
+ *         or an error code from operand analysis
+ */
+static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code = expression_semantic(expr_node->data.kind_binary.left_operand, table);
+  if (error_code != ERR_OK) {  // zanalyzuje levy operand
+    return error_code;
+  }
+  error_code = expression_semantic(expr_node->data.kind_binary.right_operand, table);
+  if (error_code != ERR_OK) {  // zanalyzuje pravy operand
+    return error_code;
+  }
+
+  // + - * /
+  if (expr_node->data.kind_binary.op == OP_ADD || expr_node->data.kind_binary.op == OP_SUB ||
+      expr_node->data.kind_binary.op == OP_MUL || expr_node->data.kind_binary.op == OP_DIV) {
+    // string + string = string
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_STRING &&
+        expr_node->data.kind_binary.op == OP_ADD &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_STRING) {
+      expr_node->type = TYPE_STRING;
+      return ERR_OK;
+    }
+
+    // int a int = int
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+      expr_node->type = TYPE_INT;
+      return ERR_OK;
+    }
+
+    // double a double = double
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) {
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+
+    // int a double = double, double a int = double
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
+      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+
+    return ERR_TYPE;
+  }
+
+  // < <= > >=
+  if (expr_node->data.kind_binary.op == OP_LT || expr_node->data.kind_binary.op == OP_LE ||
+      expr_node->data.kind_binary.op == OP_GT || expr_node->data.kind_binary.op == OP_GE) {
+    // string a string = bool, int a int = bool, double a double = bool
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_STRING &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_STRING) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE)) {
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    // int a double = bool, double a int = bool
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
+      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    return ERR_TYPE;
+  }
+
+  // == !=
+  if (expr_node->data.kind_binary.op == OP_EQ || expr_node->data.kind_binary.op == OP_NE) {
+    // s boolem v zakladu nejde
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_BOOLEAN ||
+        expr_node->data.kind_binary.right_operand->type == TYPE_BOOLEAN) {
+      return ERR_TYPE;
+    }
+
+    // string a string = bool, int a int = bool, double a double = bool, unit a unit = bool
+    if (expr_node->data.kind_binary.left_operand->type ==
+        expr_node->data.kind_binary.right_operand->type) {
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    // int a double = bool, double a int = bool
+    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
+        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
+      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+
+    return ERR_TYPE;
+  }
+
+  return ERR_INTERNAL;
+}
+
+/**
+ * @brief analyzes a variable node, takes its type from the symbol table
+ *
+ * @param[in,out] expr_node variable node
+ * @param[in] table symbol table
+ * @return ERR_OK on success, ERR_UNDEF if the variable is not defined
+ */
+static ErrorCode analyze_variable(ExprNode* expr_node, const SymTable* table) {
+  Symbol* found_sym = NULL;  // pro nalezeny symbol
+
+  ErrorCode error_code = symtable_lookup_var(table, expr_node->data.kind_variable.name, &found_sym);
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  expr_node->data.kind_variable.sym = found_sym;
+  expr_node->type = found_sym->data.var.type;
+  return ERR_OK;
+}
+
+// Main expression semantic analysis function
+
+ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
+  if (expr_node == NULL || table == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  if (expr_node->kind == KIND_INT || expr_node->kind == KIND_DOUBLE ||
+      expr_node->kind == KIND_INT_TO_DOUBLE || expr_node->kind == KIND_STRING ||
+      expr_node->kind == KIND_UNIT) {  // explicitni literaly uz nastavene z ast
+    return ERR_OK;
+  }
+  if (expr_node->kind == KIND_UNARY) {
+    return analyze_unary(expr_node, table);
+  }
+  if (expr_node->kind == KIND_BINARY) {
+    return analyze_binary(expr_node, table);
+  }
+  if (expr_node->kind == KIND_VARIABLE) {
+    return analyze_variable(expr_node, table);
+  }
+
+  return ERR_INTERNAL;
+}
