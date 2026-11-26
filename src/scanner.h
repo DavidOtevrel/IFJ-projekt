@@ -146,6 +146,22 @@ Token get_token(FILE *input, EOLRule rule);
 Token peek_token(FILE *input, EOLRule rule);
 
 /**
+ * @brief Returns the token after the one returned by peek_token(), without consuming anything.
+ *
+ * Must be preceded by peek_token() (otherwise ERR_INTERNAL, 99). The line end after the first
+ * token is handled when the second token is read, so use EOL_EXPR when the first token is an
+ * operand (e.g. an identifier): a line end is then returned as TOKEN_EOL. The following
+ * get_token() calls must use rules compatible with the ones the tokens were peeked with
+ * (see peek_token()). A lexical or syntax error is reported here.
+ *
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated after the first peeked token
+ *
+ * @return copy of the second next token, free it with free_token()
+ */
+Token peek_next_token(FILE *input, EOLRule rule);
+
+/**
  * @brief Frees the memory held by the token and sets its str to NULL.
  * 
  * @param[in,out] token token to be freed
