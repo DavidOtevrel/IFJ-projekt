@@ -785,14 +785,31 @@ static void codegen_generate_builtin(ExprNode* node) {
         case BI_READINT: {
             int id = ++label_counter;
             codegen_gen_read("GF@builtin_tmp", "int");
+
+            // Ošetření chybné hodnoty nil
             codegen_gen_pushs("GF@builtin_tmp");
             codegen_gen_pushs("nil@nil");
-            codegen_gen_jumpifeqs("is_nil", id);
+            codegen_gen_jumpifeqs("readint_invalid", id);
+
+            // Ošetření hodnoty mimo rozsah (< -2147483648) (IFJ26 používá 32bitový int - rozsah -2147483648 až 2147483647)
+            codegen_gen_pushs("GF@builtin_tmp");
+            codegen_gen_pushs("int@-2147483648");
+            codegen_gen_lts();
+            codegen_gen_pushs("bool@true");
+            codegen_gen_jumpifeqs("readint_invalid", id);
+
+            // Ošetření hodnoty mimo rozsah (> 2147483647)
+            codegen_gen_pushs("GF@builtin_tmp");
+            codegen_gen_pushs("int@2147483647");
+            codegen_gen_gts();
+            codegen_gen_pushs("bool@true");
+            codegen_gen_jumpifeqs("readint_invalid", id);
 
             codegen_gen_pushs("GF@builtin_tmp");
             codegen_gen_jump("end", id);
 
-            codegen_gen_label("is_nil", id);
+            // Nevlidní vstup
+            codegen_gen_label("readint_invalid", id);
             codegen_gen_pushs("int@0");
 
             codegen_gen_label("end", id);
