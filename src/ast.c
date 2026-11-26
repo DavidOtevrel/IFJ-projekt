@@ -158,6 +158,191 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
   return ERR_OK;
 }
 
+// rozsireni
+ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_BOOL;
+  new_node->type = TYPE_BOOLEAN;
+  new_node->line = line;
+  new_node->data.kind_bool.truth_value = truth_value;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_call(const char* name, ArgList* arg_lists, int arg_list_count, int line,
+                               ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  char* name_copy = (char*)malloc(strlen(name) + 1);  // misto i pro konec retezce
+  if (name_copy == NULL) {
+    free(new_node);
+    return ERR_INTERNAL;
+  }
+  strcpy(name_copy, name);  // zkopiruje retezec
+
+  new_node->kind = KIND_CALL;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_call.name = name_copy;
+  new_node->data.kind_call.arg_lists = arg_lists;
+  new_node->data.kind_call.arg_list_count = arg_list_count;
+  new_node->data.kind_call.sym = NULL;  // semanticka analyza
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_if(ExprNode* condition, ExprNode* then_expr, ExprNode* else_expr,
+                             int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_IF;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_if.condition = condition;
+  new_node->data.kind_if.then_expr = then_expr;
+  new_node->data.kind_if.else_expr = else_expr;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_member(ExprNode* receiver, const char* name, ArgList* arg_lists,
+                                 int arg_list_count, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  char* name_copy = (char*)malloc(strlen(name) + 1);  // misto i pro konec retezce
+  if (name_copy == NULL) {
+    free(new_node);
+    return ERR_INTERNAL;
+  }
+  strcpy(name_copy, name);  // zkopiruje retezec
+
+  new_node->kind = KIND_MEMBER;
+  new_node->type = TYPE_UNKNOWN;  // semanticka analyza
+  new_node->line = line;
+  new_node->data.kind_member.receiver = receiver;
+  new_node->data.kind_member.name = name_copy;
+  new_node->data.kind_member.variant = MEMBER_UNKNOWN;  // semanticka analyza
+  new_node->data.kind_member.arg_lists = arg_lists;
+  new_node->data.kind_member.arg_list_count = arg_list_count;
+  new_node->data.kind_member.sym = NULL;  // semanticka analyza
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+ErrorCode ast_expr_create_interp_string(ExprNode** parts, int part_count, int line,
+                                        ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_INTERP_STRING;
+  new_node->type = TYPE_STRING;
+  new_node->line = line;
+  new_node->data.kind_interp_string.parts = parts;
+  new_node->data.kind_interp_string.part_count = part_count;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
+// Argument addition functions
+
+ErrorCode ast_arglist_add(ArgList* argument_list, ExprNode* expr_node) {
+  ExprNode** new_arguments = (ExprNode**)realloc(
+      argument_list->arguments, (argument_list->argument_count + 1) * sizeof(ExprNode*));
+  if (new_arguments == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  argument_list->arguments = new_arguments;
+  argument_list->arguments[argument_list->argument_count] = expr_node;
+  argument_list->argument_count++;
+  return ERR_OK;
+}
+
+ErrorCode ast_arglists_add(ArgList** arg_lists, int* arg_list_count, ArgList argument_list) {
+  ArgList* new_arg_lists = (ArgList*)realloc(*arg_lists, (*arg_list_count + 1) * sizeof(ArgList));
+  if (new_arg_lists == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  *arg_lists = new_arg_lists;
+  (*arg_lists)[*arg_list_count] = argument_list;
+  (*arg_list_count)++;
+  return ERR_OK;
+}
+
+// Parts addition function
+
+ErrorCode ast_parts_add(ExprNode*** parts, int* part_count, ExprNode* part) {
+  ExprNode** new_parts = (ExprNode**)realloc(*parts, (*part_count + 1) * sizeof(ExprNode*));
+  if (new_parts == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  *parts = new_parts;
+  (*parts)[*part_count] = part;
+  (*part_count)++;
+  return ERR_OK;
+}
+
+// Argument destroy functions
+
+void ast_arglist_destroy(ArgList* arg_list) {
+  if (arg_list == NULL) {  // pro prazdny seznam argumentu se nic nestane
+    return;
+  }
+
+  for (int i = 0; i < arg_list->argument_count; i++) {
+    ast_expr_destroy(arg_list->arguments[i]);
+  }
+  free(arg_list->arguments);
+  arg_list->arguments = NULL;
+  arg_list->argument_count = 0;
+}
+
+void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count) {
+  if (arg_lists == NULL) {  // pro prazdne pole seznamu argumentu se nic nestane
+    return;
+  }
+
+  for (int i = 0; i < arg_list_count; i++) {
+    ast_arglist_destroy(&arg_lists[i]);
+  }
+  free(arg_lists);
+}
+
+// Parts destroy function
+
+void ast_parts_destroy(ExprNode** parts, int part_count) {
+  if (parts == NULL) {  // pro prazdne pole casti se nic nestane
+    return;
+  }
+
+  for (int i = 0; i < part_count; i++) {
+    ast_expr_destroy(parts[i]);
+  }
+  free(parts);
+}
+
 // Expression tree destroy function
 
 void ast_expr_destroy(ExprNode* expr_node) {
@@ -176,6 +361,22 @@ void ast_expr_destroy(ExprNode* expr_node) {
     ast_expr_destroy(expr_node->data.kind_binary.right_operand);
   } else if (expr_node->kind == KIND_VARIABLE) {
     free(expr_node->data.kind_variable.name);  // sym se neuvolnuje (vlastni symtable)
+  } else if (expr_node->kind == KIND_CALL) {
+    free(expr_node->data.kind_call.name);  // sym se neuvolnuje (vlastni symtable)
+    ast_arglists_destroy(expr_node->data.kind_call.arg_lists,
+                         expr_node->data.kind_call.arg_list_count);
+  } else if (expr_node->kind == KIND_IF) {
+    ast_expr_destroy(expr_node->data.kind_if.condition);
+    ast_expr_destroy(expr_node->data.kind_if.then_expr);
+    ast_expr_destroy(expr_node->data.kind_if.else_expr);
+  } else if (expr_node->kind == KIND_MEMBER) {
+    ast_expr_destroy(expr_node->data.kind_member.receiver);
+    free(expr_node->data.kind_member.name);  // sym se neuvolnuje (vlastni symtable)
+    ast_arglists_destroy(expr_node->data.kind_member.arg_lists,
+                         expr_node->data.kind_member.arg_list_count);
+  } else if (expr_node->kind == KIND_INTERP_STRING) {
+    ast_parts_destroy(expr_node->data.kind_interp_string.parts,
+                      expr_node->data.kind_interp_string.part_count);
   }
 
   free(expr_node);

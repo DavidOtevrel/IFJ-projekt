@@ -65,9 +65,9 @@ static ErrorCode analyze_unary(ExprNode* expr_node, SymTable* table) {
 
   // -
   if (expr_node->data.kind_unary.op == OP_NEG &&
-          expr_node->data.kind_unary.operand->type == TYPE_INT ||
-      expr_node->data.kind_unary.operand->type == TYPE_DOUBLE) {  // uz zjisteny typ operandu
-    expr_node->type = expr_node->data.kind_unary.operand->type;   // prenese se na unarni uzel
+      (expr_node->data.kind_unary.operand->type == TYPE_INT ||
+       expr_node->data.kind_unary.operand->type == TYPE_DOUBLE)) {  // uz zjisteny typ operandu
+    expr_node->type = expr_node->data.kind_unary.operand->type;     // prenese se na unarni uzel
     return ERR_OK;
   }
 
