@@ -106,14 +106,6 @@ static void free_arglist(ArgList *list) {
   list->argument_count = 0;
 }
 
-/** @brief Frees an array of parameter lists. */
-static void free_paramlists(ParamList *lists, int count) {
-  for (int i = 0; i < count; i++) {
-    ast_paramlist_destroy(&lists[i]);
-  }
-  free(lists);
-}
-
 /** @brief Adds the statement to the block, the statement is freed if it cannot be added. */
 static ErrorCode add_stmt(Block *block, StmtNode *stmt) {
   ErrorCode err = ast_block_add(block, stmt);
@@ -202,7 +194,7 @@ static ErrorCode parse_params(Parser *p, ParamList *list) {
       err = parse_type(p, &type);
     }
     if (err == ERR_OK) {
-      err = ast_paramlist_add(list, name.str, type);  // the name is copied
+      err = paramlist_add_param(list, name.str, type);
     }
     free_token(&name);
     TRY(err);
@@ -673,30 +665,23 @@ static ErrorCode parse_func_def(Parser *p, Program *program) {
   Token name;
   TRY(expect(p, TOKEN_IDENTIFIER, EOL_EXPR, "function name expected", &name));
 
-  ParamList list;
-  memset(&list, 0, sizeof list);
-  ParamList *lists = NULL;
-  int list_count = 0;
-  int list_capacity = 0;
+  ParamLists lists;
+  memset(&lists, 0, sizeof lists);
+  ParamList *list = NULL;  // points into lists
   DataType return_type = TYPE_UNKNOWN;
   Block *body = NULL;
   FuncDef *func = NULL;
 
   ErrorCode err = expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL);
   if (err == ERR_OK) {
-    err = parse_params(p, &list);
+    err = paramlists_add_empty(&lists, &list);
+  }
+  if (err == ERR_OK) {
+    err = parse_params(p, list);
   }
   if (err == ERR_OK) {
     err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
   }
-  if (err == ERR_OK) {
-    err = ast_paramlists_add(&lists, &list_capacity, &list_count,
-                             list);  // takes over the list if ERR_OK
-    if (err == ERR_OK) {
-      memset(&list, 0, sizeof list);
-    }
-  }
-  ast_paramlist_destroy(&list);  // empty if the list was handed over
   if (err == ERR_OK) {
     err = parse_ret_type(p, &return_type);
   }
@@ -707,8 +692,7 @@ static ErrorCode parse_func_def(Parser *p, Program *program) {
     err = parse_func_body(p, &body);
   }
   if (err == ERR_OK) {
-    err =
-        ast_func_create(name.str, is_main, NULL, lists, list_count, return_type, body, line, &func);
+    err = ast_func_create(name.str, is_main, NULL, lists, return_type, body, line, &func);
   }
 
   if (err == ERR_OK) {
@@ -717,7 +701,7 @@ static ErrorCode parse_func_def(Parser *p, Program *program) {
       ast_func_destroy(func);  // frees the name, the parameter lists and the body
     }
   } else {
-    free_paramlists(lists, list_count);
+    paramlists_destroy(&lists);
     ast_block_destroy(body);
   }
   free_token(&name);
