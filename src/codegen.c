@@ -235,7 +235,8 @@ static void codegen_gen_call_arguments(ExprNode *node) {
 // Funkce pro generování výrazů
 void codegen_generate_expression(ExprNode *node) {
     if (node == NULL) {
-        return;
+        fprintf(stderr, "Codegen error: invalid expression node\n");
+        exit(ERR_INTERNAL);
     }
 
     if (node->kind == KIND_UNARY) {
@@ -263,7 +264,7 @@ void codegen_generate_expression(ExprNode *node) {
         }
     }
 
-    if (node->kind == KIND_BINARY) {
+    else if (node->kind == KIND_BINARY) {
         Operator op = node->data.kind_binary.op;
 
         if (op == OP_AND) {
@@ -374,12 +375,12 @@ void codegen_generate_expression(ExprNode *node) {
         }
     }
 
-    if (node->kind == KIND_VARIABLE) {
+    else if (node->kind == KIND_VARIABLE) {
         // LF@<name>$<unique_id>
 
         Symbol *sym = node->data.kind_variable.sym;
 
-         if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
+        if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
             fprintf(stderr, "Codegen error: invalid variable symbol\n");
             exit(ERR_INTERNAL);
         }
@@ -390,7 +391,7 @@ void codegen_generate_expression(ExprNode *node) {
         codegen_gen_variable(name, unique_id);
     }
 
-    if (node->kind == KIND_STRING) {
+    else if (node->kind == KIND_STRING) {
         // string@<string>
 
         const char* string_ifj26 = node->data.kind_string.string_start;
@@ -422,7 +423,7 @@ void codegen_generate_expression(ExprNode *node) {
         codegen_gen_string(string_ifjcode26);
     }
 
-    if (node->kind == KIND_BOOL) {
+    else if (node->kind == KIND_BOOL) {
         if (node->data.kind_bool.truth_value) {
             codegen_gen_pushs("bool@true");
         } else {
@@ -430,7 +431,7 @@ void codegen_generate_expression(ExprNode *node) {
         }
     }
 
-    if (node->kind == KIND_INT) {
+    else if (node->kind == KIND_INT) {
         // např. int@5
 
         long long value = node->data.kind_int.value;
@@ -440,7 +441,7 @@ void codegen_generate_expression(ExprNode *node) {
         codegen_gen_pushs(operand);
     }
 
-    if (node->kind == KIND_DOUBLE) {
+    else if (node->kind == KIND_DOUBLE) {
         // např.  float@0x1.2666666666666p+0
 
         double value = node->data.kind_double.value;
@@ -450,12 +451,12 @@ void codegen_generate_expression(ExprNode *node) {
         codegen_gen_pushs(operand);
     }
 
-    if (node->kind == KIND_INT_TO_DOUBLE) {
+    else if (node->kind == KIND_INT_TO_DOUBLE) {
         codegen_generate_expression(node->data.kind_int_to_double.integer);
         codegen_gen_int2floats();
     }
 
-    if (node->kind == KIND_IF) {
+    else if (node->kind == KIND_IF) {
         int id = ++label_counter;
 
         codegen_generate_expression(node->data.kind_if.condition);
@@ -471,8 +472,15 @@ void codegen_generate_expression(ExprNode *node) {
         codegen_gen_label("end_if", id);
     }
 
-    if (node->kind == KIND_CALL) {
-        BuiltinId builtin = node->data.kind_call.sym->data.func.builtin;
+    else if (node->kind == KIND_CALL) {
+        Symbol* sym = node->data.kind_call.sym;
+
+        if (sym == NULL || sym->kind != SYM_FUNC) {
+            fprintf(stderr, "Codegen error: invalid function symbol\n");
+            exit(ERR_INTERNAL);
+        }
+
+        BuiltinId builtin = sym->data.func.builtin;
 
         codegen_gen_call_arguments(node);
 
@@ -485,7 +493,7 @@ void codegen_generate_expression(ExprNode *node) {
         }
     }
 
-    if (node->kind == KIND_INTERP_STRING) {
+    else if (node->kind == KIND_INTERP_STRING) {
         int count = node->data.kind_interp_string.part_count;
         ExprNode **parts = node->data.kind_interp_string.parts;
 
@@ -534,15 +542,24 @@ void codegen_generate_expression(ExprNode *node) {
         }
     }
 
-    if (node->kind == KIND_UNIT) {
+    else if (node->kind == KIND_UNIT) {
         codegen_gen_pushs("nil@nil");
         return;
+    }
+
+    else {
+        fprintf(stderr, "Codegen error: unsupported expression kind\n");
+        exit(ERR_INTERNAL);
     }
 }
 
 
 // Funkce pro generování příkazů
 void codegen_generate_statement(StmtNode *node) {
+    if (node == NULL) {
+        fprintf(stderr, "Codegen error: invalid statement node\n");
+        exit(ERR_INTERNAL);
+    }
 
     if (node->kind == STMT_VAR_DEF) {   // Uloží výraz do nové proměnné
         Symbol *sym = node->data.stmt_var_def.sym;
@@ -632,6 +649,11 @@ void codegen_generate_statement(StmtNode *node) {
         codegen_gen_jump("while_start", id);
 
         codegen_gen_label("while_end", id);
+    }
+
+    else {
+        fprintf(stderr, "Codegen error: unsupported statement kind\n");
+        exit(ERR_INTERNAL);
     }
 }
 
@@ -850,7 +872,7 @@ static void codegen_generate_builtin(ExprNode* node) {
                 codegen_gen_pops("GF@discard");
                 codegen_gen_string("()");
             } else {
-                fprintf(stderr, "unsupported argument type for toStr\n");
+                fprintf(stderr, "Codegen error: unsupported argument type for toStr\n");
                 exit(ERR_INTERNAL);
             }
 
