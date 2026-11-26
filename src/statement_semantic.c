@@ -241,7 +241,7 @@ ErrorCode analyze_stmt_assign(StmtNode* stmt, SymTable* table) {
  * @param[in] table symbol table
  * @return  ERR_OK if valid
  *          ERR_TYPE if return type is invalid for func type
- *          ERR_INTENRAL on invalid args
+ *          ERR_INTERNAL on invalid args
  */
 // TODO: static
 ErrorCode analyze_stmt_return(StmtNode* stmt, SymTable* table) {
@@ -360,7 +360,7 @@ ErrorCode analyze_stmt_while(StmtNode* stmt, SymTable* table) {
   // 1) condition expr must be Boolean
   ExprNode* cond = stmt->data.stmt_while.condition;
   ErrorCode err = expression_semantic(cond, table);
-  if (err != ERR_OK) return ERR_INTERNAL;
+  if (err != ERR_OK) return err;
   if (cond->type != TYPE_BOOLEAN) return ERR_TYPE;
 
   // 2) analyze body block
@@ -370,8 +370,7 @@ ErrorCode analyze_stmt_while(StmtNode* stmt, SymTable* table) {
   err = analyze_block(stmt->data.stmt_while.body, table, &res);
   ErrorCode pop_err = symtable_scope_pop(table);
   if (err != ERR_OK) return err;
-  if (pop_err != ERR_OK) return err;
-  return ERR_OK;
+  return pop_err;
 }
 
 // TODO: static
@@ -423,6 +422,7 @@ ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
         break;
       case STMT_FOR:
         //TODO
+        return ERR_INTERNAL;  //temporary
         break;
       default:
         return ERR_INTERNAL;

@@ -35,6 +35,9 @@ typedef struct VarData {
 
 /* ==== Function symbol data ==== */
 
+// forward declaration of AST function node
+struct FuncDef;
+
 /** @brief state of return type analysis for a function */
 typedef enum AnalysisState {
   ANALYSIS_NONE = 0,     // header known
