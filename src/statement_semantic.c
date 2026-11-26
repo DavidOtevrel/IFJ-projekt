@@ -20,15 +20,6 @@ typedef struct BlockResult {
   bool all_branches_unit;  // all STMT_IF branches end with Unit (always false if !ends_with_if)
 } BlockResult;
 
-// temporary stub because expression_semantic.c doesnt exist yet
-// TODO: remove once it's first PR is merged
-ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
-  (void)expr_node;
-  (void)table;
-  volatile ErrorCode res = ERR_OK;
-  return res;
-}
-
 /**
  * @brief checks if expr type is compatible with expected_type, performs implicit int->double conversion if possible
  * @param[in,out] expr expression ast node

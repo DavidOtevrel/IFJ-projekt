@@ -1,9 +1,9 @@
 /**
- * IFJ26 Compiler - Black-Box Unit Test Suite for statement_semantic
+ * IFJ26 Compiler - Black-Box Unit & Integration Test Suite for statement_semantic
  *
- * Tests the public API declared in statement_semantic.h (base assignment only).
- * Assumes expression_semantic is linked as a no-op stub returning ERR_OK;
- * all ExprNode instances are pre-typed before invoking statement_semantic.
+ * Tests the public API declared in statement_semantic.h (base assignment,
+ * excluding function calls in expressions) linked against the real
+ * expression_semantic implementation.
  */
 
 #include <gtest/gtest.h>
@@ -30,7 +30,7 @@ struct ParamSpec {
 };
 
 // ============================================================================
-// AST & Typed-Expression Builders
+// AST & Expression Builders
 // ============================================================================
 
 ExprNode* make_int_expr(long long value = 42, int line = 1) {
@@ -69,17 +69,22 @@ ExprNode* make_unit_expr(int line = 1) {
   return node;
 }
 
-// Base-assignment boolean condition represented as a binary comparison (1 < 2)
-// pre-typed to TYPE_BOOLEAN (avoids KIND_BOOL extension node).
-ExprNode* make_bool_cond(int line = 1) {
-  ExprNode* lhs = make_int_expr(1, line);
-  ExprNode* rhs = make_int_expr(2, line);
+ExprNode* make_var_expr(const char* name, int line = 1) {
   ExprNode* node = nullptr;
-  EXPECT_EQ(ast_expr_create_binary(OP_LT, lhs, rhs, line, &node), ERR_OK);
-  if (node != nullptr) {
-    node->type = TYPE_BOOLEAN;
-  }
+  EXPECT_EQ(ast_expr_create_variable(name, line, &node), ERR_OK);
   return node;
+}
+
+ExprNode* make_binary_expr(decltype(OP_LT) op, ExprNode* lhs, ExprNode* rhs, int line = 1) {
+  ExprNode* node = nullptr;
+  EXPECT_EQ(ast_expr_create_binary(op, lhs, rhs, line, &node), ERR_OK);
+  return node;
+}
+
+// Base-assignment boolean condition represented as a binary comparison (1 < 2);
+// TYPE_BOOLEAN is inferred by expression_semantic().
+ExprNode* make_bool_cond(int line = 1) {
+  return make_binary_expr(OP_LT, make_int_expr(1, line), make_int_expr(2, line), line);
 }
 
 ExprNode* make_typed_expr(DataType type, int line = 1) {
@@ -96,8 +101,10 @@ ExprNode* make_typed_expr(DataType type, int line = 1) {
       return make_bool_cond(line);
     case TYPE_UNKNOWN:
     case TYPE_ANY: {
+      // Corrupted literal node to test statement_semantic's defensive guards
+      // without triggering ERR_UNDEF in expression_semantic().
       ExprNode* node = nullptr;
-      EXPECT_EQ(ast_expr_create_variable("untyped", line, &node), ERR_OK);
+      EXPECT_EQ(ast_expr_create_unit(line, &node), ERR_OK);
       if (node != nullptr) {
         node->type = type;
       }
@@ -270,8 +277,15 @@ class StatementSemanticTest : public ::testing::Test {
     EXPECT_EQ(wrapped->type, TYPE_DOUBLE);
     EXPECT_EQ(wrapped->data.kind_int_to_double.integer, expected_inner);
     ASSERT_NE(expected_inner, nullptr);
-    EXPECT_EQ(expected_inner->kind, KIND_INT);
     EXPECT_EQ(expected_inner->type, TYPE_INT);
+  }
+
+  static void VerifyVarExpr(const ExprNode* expr, const Symbol* expected_sym,
+                            DataType expected_type) {
+    ASSERT_NE(expr, nullptr);
+    EXPECT_EQ(expr->kind, KIND_VARIABLE);
+    EXPECT_EQ(expr->type, expected_type);
+    EXPECT_EQ(expr->data.kind_variable.sym, expected_sym);
   }
 };
 
@@ -283,6 +297,7 @@ class Assignments : public StatementSemanticTest {};
 class ReturnStatements : public StatementSemanticTest {};
 class ControlFlowAndScoping : public StatementSemanticTest {};
 class ReturnTypeResolution : public StatementSemanticTest {};
+class ExpressionsInStatements : public StatementSemanticTest {};
 class OnDemandResolveFunc : public StatementSemanticTest {
  protected:
   void EnsureSymtable() {
@@ -557,6 +572,24 @@ TEST_F(MainFunctionValidation, MainWithImplicitUnitReturnSucceeds) {
   VerifyFunctionPostconditions(main_fn, TYPE_UNIT, false);
 }
 
+TEST_F(MainFunctionValidation, MainWithImplicitUnitIfReturnSucceeds) {
+  StmtNode* if_stmt = make_if(make_bool_cond(), make_block({make_expr_stmt(make_unit_expr())}),
+                              make_block({make_var_def(false, "a", TYPE_INT, make_int_expr(1))}));
+  FuncDef* main_fn = make_func("main", true, {}, TYPE_UNKNOWN, make_block({if_stmt}));
+  AddFunc(main_fn);
+
+  ExpectSemanticOk();
+  VerifyFunctionPostconditions(main_fn, TYPE_UNIT, false);
+}
+
+TEST_F(MainFunctionValidation, MainWithImplicitNonUnitIfBranchReturnsTypeError) {
+  StmtNode* if_stmt = make_if(make_bool_cond(), make_block({make_expr_stmt(make_int_expr(1))}),
+                              make_block({make_expr_stmt(make_unit_expr())}));
+  AddFunc(make_func("main", true, {}, TYPE_UNKNOWN, make_block({if_stmt})));
+
+  ExpectSemanticError(ERR_TYPE);
+}
+
 TEST_F(MainFunctionValidation, MainWithImplicitIntReturnReturnsTypeError) {
   AddFunc(
       make_func("main", true, {}, TYPE_UNKNOWN, make_block({make_expr_stmt(make_int_expr(42))})));
@@ -608,37 +641,67 @@ TEST_F(FunctionSignaturesAndParams, ValidFunctionsWithVariousParamsAndReturnType
   FuncDef* f0 = make_func("noParams", false, {}, TYPE_UNIT,
                           make_block({make_expr_stmt(make_unit_expr())}), 1);
   FuncDef* f1 = make_func("oneParam", false, {{"x", TYPE_INT}}, TYPE_INT,
-                          make_block({make_expr_stmt(make_int_expr(1))}), 2);
-  FuncDef* f3 =
-      make_func("threeParams", false, {{"a", TYPE_INT}, {"b", TYPE_DOUBLE}, {"c", TYPE_STRING}},
-                TYPE_UNKNOWN, make_block({make_expr_stmt(make_double_expr(2.0))}), 3);
+                          make_block({make_expr_stmt(make_var_expr("x"))}), 2);
+  FuncDef* f4 =
+      make_func("fourParams", false,
+                {{"a", TYPE_INT}, {"b", TYPE_DOUBLE}, {"c", TYPE_STRING}, {"u", TYPE_UNIT}},
+                TYPE_UNKNOWN, make_block({make_expr_stmt(make_var_expr("b"))}), 3);
   FuncDef* main_fn = make_minimal_main("main", TYPE_UNIT, 4);
 
   AddFunc(f0);
   AddFunc(f1);
-  AddFunc(f3);
+  AddFunc(f4);
   AddFunc(main_fn);
 
   ExpectSemanticOk();
   VerifyFunctionPostconditions(f0, TYPE_UNIT, true);
   VerifyFunctionPostconditions(f1, TYPE_INT, true);
-  VerifyFunctionPostconditions(f3, TYPE_DOUBLE, false);
+  VerifyFunctionPostconditions(f4, TYPE_DOUBLE, false);
   VerifyFunctionPostconditions(main_fn, TYPE_UNIT, true);
 
-  // Verify parameter lists ownership and metadata in symtable.
   const ParamLists& f0_pl = f0->sym->data.func.param_lists;
   ASSERT_EQ(f0_pl.list_count, 1u);
   EXPECT_EQ(f0_pl.lists[0].param_count, 0u);
 
-  const ParamLists& f3_pl = f3->sym->data.func.param_lists;
-  ASSERT_EQ(f3_pl.list_count, 1u);
-  ASSERT_EQ(f3_pl.lists[0].param_count, 3u);
-  EXPECT_STREQ(f3_pl.lists[0].params[0].name, "a");
-  EXPECT_EQ(f3_pl.lists[0].params[0].type, TYPE_INT);
-  EXPECT_STREQ(f3_pl.lists[0].params[1].name, "b");
-  EXPECT_EQ(f3_pl.lists[0].params[1].type, TYPE_DOUBLE);
-  EXPECT_STREQ(f3_pl.lists[0].params[2].name, "c");
-  EXPECT_EQ(f3_pl.lists[0].params[2].type, TYPE_STRING);
+  const ParamLists& f4_pl = f4->sym->data.func.param_lists;
+  ASSERT_EQ(f4_pl.list_count, 1u);
+  ASSERT_EQ(f4_pl.lists[0].param_count, 4u);
+  EXPECT_STREQ(f4_pl.lists[0].params[0].name, "a");
+  EXPECT_EQ(f4_pl.lists[0].params[0].type, TYPE_INT);
+  EXPECT_STREQ(f4_pl.lists[0].params[1].name, "b");
+  EXPECT_EQ(f4_pl.lists[0].params[1].type, TYPE_DOUBLE);
+  EXPECT_STREQ(f4_pl.lists[0].params[2].name, "c");
+  EXPECT_EQ(f4_pl.lists[0].params[2].type, TYPE_STRING);
+  EXPECT_STREQ(f4_pl.lists[0].params[3].name, "u");
+  EXPECT_EQ(f4_pl.lists[0].params[3].type, TYPE_UNIT);
+}
+
+TEST_F(FunctionSignaturesAndParams, UnitParameterCanBeUsedInBody) {
+  ExprNode* use_u = make_var_expr("u");
+  FuncDef* fn = make_func("takesUnit", false, {{"u", TYPE_UNIT}}, TYPE_UNKNOWN,
+                          make_block({make_expr_stmt(use_u)}));
+  AddFunc(make_minimal_main());
+  AddFunc(fn);
+
+  ExpectSemanticOk();
+  VerifyFunctionPostconditions(fn, TYPE_UNIT, false);
+  ASSERT_EQ(fn->sym->data.func.local_count, 1u);
+  VerifyVarExpr(use_u, fn->sym->data.func.locals[0], TYPE_UNIT);
+}
+
+TEST_F(FunctionSignaturesAndParams, FunctionNamesAreCaseSensitive) {
+  FuncDef* lower =
+      make_func("compute", false, {}, TYPE_INT, make_block({make_expr_stmt(make_int_expr(1))}));
+  FuncDef* upper = make_func("Compute", false, {}, TYPE_STRING,
+                             make_block({make_expr_stmt(make_string_expr("two"))}));
+  AddFunc(make_minimal_main());
+  AddFunc(lower);
+  AddFunc(upper);
+
+  ExpectSemanticOk();
+  VerifyFunctionPostconditions(lower, TYPE_INT, true);
+  VerifyFunctionPostconditions(upper, TYPE_STRING, true);
+  EXPECT_NE(lower->sym, upper->sym);
 }
 
 TEST_F(FunctionSignaturesAndParams, DuplicateUserFunctionNameReturnsRedef) {
@@ -794,6 +857,119 @@ TEST_F(VarDefinitions, ExplicitDoubleWithIntInitWidensToDouble) {
   VerifyIntToDoubleWrap(s_var->data.stmt_var_def.init, orig_var_int);
 }
 
+TEST_F(VarDefinitions, InitFromExistingVariableInfersAndWidens) {
+  StmtNode* v_i = make_var_def(false, "i", TYPE_INT, make_int_expr(4));
+  ExprNode* read_i_implicit = make_var_expr("i");
+  StmtNode* v_copy = make_var_def(false, "copy", TYPE_UNKNOWN, read_i_implicit);
+  ExprNode* read_i_widen = make_var_expr("i");
+  StmtNode* v_dbl = make_var_def(true, "d", TYPE_DOUBLE, read_i_widen);
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v_i, v_copy, v_dbl})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(v_i, TYPE_INT, false);
+  VerifyVarDefPostconditions(v_copy, TYPE_INT, false);
+  VerifyVarDefPostconditions(v_dbl, TYPE_DOUBLE, true);
+  VerifyVarExpr(read_i_implicit, v_i->data.stmt_var_def.sym, TYPE_INT);
+  VerifyVarExpr(read_i_widen, v_i->data.stmt_var_def.sym, TYPE_INT);
+  VerifyIntToDoubleWrap(v_dbl->data.stmt_var_def.init, read_i_widen);
+}
+
+TEST_F(VarDefinitions, InitFromBinaryExprInfersAndWidens) {
+  StmtNode* v_a = make_var_def(false, "a", TYPE_INT, make_int_expr(2));
+  ExprNode* sum_int = make_binary_expr(OP_ADD, make_var_expr("a"), make_int_expr(3));
+  StmtNode* v_dbl = make_var_def(false, "d", TYPE_DOUBLE, sum_int);
+  ExprNode* mixed = make_binary_expr(OP_MUL, make_var_expr("a"), make_double_expr(1.5));
+  StmtNode* v_inferred_dbl = make_var_def(false, "m", TYPE_UNKNOWN, mixed);
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v_a, v_dbl, v_inferred_dbl})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(v_dbl, TYPE_DOUBLE, false);
+  VerifyIntToDoubleWrap(v_dbl->data.stmt_var_def.init, sum_int);
+  VerifyVarDefPostconditions(v_inferred_dbl, TYPE_DOUBLE, false);
+  EXPECT_EQ(mixed->type, TYPE_DOUBLE);
+}
+
+TEST_F(VarDefinitions, SelfReferentialInitReturnsUndef) {
+  StmtNode* s = make_var_def(true, "x", TYPE_UNKNOWN, make_var_expr("x"));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({s})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(VarDefinitions, SelfReferentialBinaryInitReturnsUndef) {
+  // 'var x = x + 5' must fail with ERR_UNDEF because x is inserted after init analysis.
+  ExprNode* rhs = make_binary_expr(OP_ADD, make_var_expr("x"), make_int_expr(5));
+  StmtNode* s = make_var_def(true, "x", TYPE_INT, rhs);
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({s})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(VarDefinitions, InitUsingUndefinedVarReturnsUndef) {
+  StmtNode* s = make_var_def(false, "x", TYPE_INT, make_var_expr("ghost"));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({s})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(VarDefinitions, ShadowingInitReadsOuterVariableBeforeInsertingInner) {
+  StmtNode* outer_x = make_var_def(false, "x", TYPE_INT, make_int_expr(10));
+  ExprNode* read_outer_x = make_var_expr("x");
+  ExprNode* init_expr = make_binary_expr(OP_ADD, read_outer_x, make_double_expr(0.5));
+  StmtNode* inner_x = make_var_def(false, "x", TYPE_UNKNOWN, init_expr);
+  ExprNode* read_inner_x = make_var_expr("x");
+  StmtNode* if_stmt = make_if(make_bool_cond(), make_block({inner_x, make_expr_stmt(read_inner_x)}),
+                              make_block({make_expr_stmt(make_unit_expr())}));
+  ExprNode* read_after = make_var_expr("x");
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT,
+                    make_block({outer_x, if_stmt, make_expr_stmt(read_after)})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(outer_x, TYPE_INT, false);
+  VerifyVarDefPostconditions(inner_x, TYPE_DOUBLE, false);
+  EXPECT_NE(outer_x->data.stmt_var_def.sym, inner_x->data.stmt_var_def.sym);
+
+  // RHS of shadowing definition resolved to outer x (and got widened to Double in x + 0.5).
+  VerifyVarExpr(read_outer_x, outer_x->data.stmt_var_def.sym, TYPE_INT);
+  VerifyIntToDoubleWrap(init_expr->data.kind_binary.left_operand, read_outer_x);
+  // Subsequent read inside block resolves to inner x; read after block resolves back to outer x.
+  VerifyVarExpr(read_inner_x, inner_x->data.stmt_var_def.sym, TYPE_DOUBLE);
+  VerifyVarExpr(read_after, outer_x->data.stmt_var_def.sym, TYPE_INT);
+}
+
+TEST_F(VarDefinitions, ShadowingParamInitReadsParamBeforeInsertingLocal) {
+  AddFunc(make_minimal_main());
+
+  ExprNode* read_param_p = make_var_expr("p");
+  StmtNode* shadow_p =
+      make_var_def(false, "p", TYPE_INT, make_binary_expr(OP_ADD, read_param_p, make_int_expr(1)));
+  ExprNode* read_local_p = make_var_expr("p");
+  FuncDef* fn = make_func("inc", false, {{"p", TYPE_INT}}, TYPE_INT,
+                          make_block({shadow_p, make_expr_stmt(read_local_p)}));
+  AddFunc(fn);
+
+  ExpectSemanticOk();
+  ASSERT_EQ(fn->sym->data.func.local_count, 2u);
+  Symbol* param_sym = fn->sym->data.func.locals[0];
+  VerifyVarExpr(read_param_p, param_sym, TYPE_INT);
+  VerifyVarExpr(read_local_p, shadow_p->data.stmt_var_def.sym, TYPE_INT);
+  EXPECT_NE(param_sym, shadow_p->data.stmt_var_def.sym);
+}
+
+TEST_F(VarDefinitions, VariableNamesAreCaseSensitiveInSameBlock) {
+  StmtNode* lower = make_var_def(false, "value", TYPE_INT, make_int_expr(1));
+  StmtNode* upper = make_var_def(false, "Value", TYPE_STRING, make_string_expr("one"));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({lower, upper})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(lower, TYPE_INT, false);
+  VerifyVarDefPostconditions(upper, TYPE_STRING, false);
+  EXPECT_NE(lower->data.stmt_var_def.sym, upper->data.stmt_var_def.sym);
+}
+
 TEST_F(VarDefinitions, ExplicitIntWithDoubleInitReturnsTypeError) {
   StmtNode* s = make_var_def(false, "x", TYPE_INT, make_double_expr(3.14));
   AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({s})));
@@ -884,10 +1060,8 @@ TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
   ExpectSemanticOk();
   VerifyVarDefPostconditions(shadow_p, TYPE_STRING, true);
 
-  // Lookup during assignment must resolve to the mutable shadowing variable, not the immutable param.
   EXPECT_EQ(assign_p->data.stmt_assign.sym, shadow_p->data.stmt_var_def.sym);
 
-  // Both the original parameter and the shadowing body variable must exist as distinct locals.
   ASSERT_NE(helper->sym, nullptr);
   ASSERT_EQ(helper->sym->data.func.local_count, 2u);
   Symbol* param_sym = helper->sym->data.func.locals[0];
@@ -967,6 +1141,45 @@ TEST_F(Assignments, AssignMatchingTypesToMutableVars) {
   EXPECT_EQ(a_unit->data.stmt_assign.sym, v_unit->data.stmt_var_def.sym);
   EXPECT_EQ(a_int->data.stmt_assign.value, rhs_int);
   EXPECT_EQ(a_dbl->data.stmt_assign.value, rhs_dbl);
+}
+
+TEST_F(Assignments, AssignFromVariablesAndExpressions) {
+  StmtNode* v_i = make_var_def(true, "i", TYPE_INT, make_int_expr(1));
+  StmtNode* v_d = make_var_def(true, "d", TYPE_DOUBLE, make_double_expr(1.0));
+  StmtNode* v_s = make_var_def(true, "s", TYPE_STRING, make_string_expr("a"));
+
+  ExprNode* read_i_self = make_var_expr("i");
+  StmtNode* a_self = make_assign("i", make_binary_expr(OP_ADD, read_i_self, make_int_expr(2)));
+  ExprNode* read_i_widen = make_var_expr("i");
+  StmtNode* a_widen = make_assign("d", read_i_widen);
+  StmtNode* a_concat =
+      make_assign("s", make_binary_expr(OP_ADD, make_var_expr("s"), make_string_expr("b")));
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT,
+                    make_block({v_i, v_d, v_s, a_self, a_widen, a_concat})));
+
+  ExpectSemanticOk();
+  VerifyVarExpr(read_i_self, v_i->data.stmt_var_def.sym, TYPE_INT);
+  VerifyVarExpr(read_i_widen, v_i->data.stmt_var_def.sym, TYPE_INT);
+  VerifyIntToDoubleWrap(a_widen->data.stmt_assign.value, read_i_widen);
+  EXPECT_EQ(a_concat->data.stmt_assign.value->type, TYPE_STRING);
+}
+
+TEST_F(Assignments, AssignUndefinedVarInRhsReturnsUndef) {
+  StmtNode* v = make_var_def(true, "x", TYPE_INT, make_int_expr(1));
+  StmtNode* a = make_assign("x", make_var_expr("missing"));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v, a})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(Assignments, AssignIncompatibleVariableTypeReturnsTypeError) {
+  StmtNode* v_i = make_var_def(true, "i", TYPE_INT, make_int_expr(1));
+  StmtNode* v_s = make_var_def(false, "s", TYPE_STRING, make_string_expr("text"));
+  StmtNode* a = make_assign("i", make_var_expr("s"));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v_i, v_s, a})));
+
+  ExpectSemanticError(ERR_TYPE);
 }
 
 TEST_F(Assignments, AssignToImmutableValReturnsImmutable) {
@@ -1138,6 +1351,14 @@ TEST_F(ReturnStatements, ReturnNestedInImplicitFuncReturnsTypeError) {
   ExpectSemanticError(ERR_TYPE);
 }
 
+TEST_F(ReturnStatements, ReturnNestedInWhileInImplicitFuncReturnsTypeError) {
+  AddFunc(make_minimal_main());
+  StmtNode* loop = make_while(make_bool_cond(), make_block({make_return(make_int_expr(1))}));
+  AddFunc(make_func("f", false, {}, TYPE_UNKNOWN, make_block({loop})));
+
+  ExpectSemanticError(ERR_TYPE);
+}
+
 TEST_F(ReturnStatements, StandaloneReturnInExplicitUnitSucceeds) {
   FuncDef* fn = make_func("main", true, {}, TYPE_UNIT, make_block({make_return(nullptr)}));
   AddFunc(fn);
@@ -1183,7 +1404,6 @@ TEST_F(ReturnStatements, ValueReturnInExplicitUnitDiscardsAllValidTypesWithoutWi
   AddFunc(f4);
 
   ExpectSemanticOk();
-  // No Int->Double wrapping occurs in a Unit function.
   EXPECT_EQ(ret_int->data.stmt_return.value, ret_int_expr);
   EXPECT_EQ(ret_int->data.stmt_return.value->kind, KIND_INT);
   VerifyFunctionPostconditions(f1, TYPE_UNIT, true);
@@ -1222,6 +1442,26 @@ TEST_F(ReturnStatements, ValueReturnInExplicitNonUnitExactMatchSucceeds) {
   VerifyFunctionPostconditions(fs, TYPE_STRING, true);
 }
 
+TEST_F(ReturnStatements, ValueReturnOfParamWidensIntToDouble) {
+  ExprNode* param_read = make_var_expr("p");
+  StmtNode* ret = make_return(param_read);
+  FuncDef* fd = make_func("promote", false, {{"p", TYPE_INT}}, TYPE_DOUBLE, make_block({ret}));
+
+  AddFunc(make_minimal_main());
+  AddFunc(fd);
+
+  ExpectSemanticOk();
+  ASSERT_EQ(fd->sym->data.func.local_count, 1u);
+  VerifyVarExpr(param_read, fd->sym->data.func.locals[0], TYPE_INT);
+  VerifyIntToDoubleWrap(ret->data.stmt_return.value, param_read);
+}
+
+TEST_F(ReturnStatements, ValueReturnOfUndefinedVarReturnsUndef) {
+  AddFunc(make_minimal_main());
+  AddFunc(make_func("f", false, {}, TYPE_INT, make_block({make_return(make_var_expr("missing"))})));
+  ExpectSemanticError(ERR_UNDEF);
+}
+
 TEST_F(ReturnStatements, ValueReturnInExplicitDoubleWidensInt) {
   ExprNode* orig_int = make_int_expr(100);
   StmtNode* ret = make_return(orig_int);
@@ -1233,6 +1473,28 @@ TEST_F(ReturnStatements, ValueReturnInExplicitDoubleWidensInt) {
   ExpectSemanticOk();
   VerifyIntToDoubleWrap(ret->data.stmt_return.value, orig_int);
   VerifyFunctionPostconditions(fd, TYPE_DOUBLE, true);
+}
+
+TEST_F(ReturnStatements, EarlyReturnInsideWhileWidensIntToDouble) {
+  ExprNode* inner_int = make_int_expr(5);
+  StmtNode* inner_ret = make_return(inner_int);
+  StmtNode* loop = make_while(make_bool_cond(), make_block({inner_ret}));
+  FuncDef* fd = make_func("f", false, {}, TYPE_DOUBLE,
+                          make_block({loop, make_return(make_double_expr(0.0))}));
+
+  AddFunc(make_minimal_main());
+  AddFunc(fd);
+
+  ExpectSemanticOk();
+  VerifyIntToDoubleWrap(inner_ret->data.stmt_return.value, inner_int);
+}
+
+TEST_F(ReturnStatements, EarlyReturnWithWrongTypeInsideWhileReturnsTypeError) {
+  StmtNode* loop = make_while(make_bool_cond(), make_block({make_return(make_string_expr("bad"))}));
+  AddFunc(make_minimal_main());
+  AddFunc(make_func("f", false, {}, TYPE_INT, make_block({loop, make_return(make_int_expr(0))})));
+
+  ExpectSemanticError(ERR_TYPE);
 }
 
 TEST_F(ReturnStatements, ValueReturnInExplicitIntRejectsDouble) {
@@ -1257,6 +1519,20 @@ TEST_F(ReturnStatements, UnreachableCodeAfterReturnReportsUndef) {
   AddFunc(make_func("main", true, {}, TYPE_UNIT,
                     make_block({make_return(nullptr), make_assign("ghost", make_int_expr(1))})));
   ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(ReturnStatements, UnreachableExprReadAfterReturnReportsUndef) {
+  AddFunc(make_func("main", true, {}, TYPE_UNIT,
+                    make_block({make_return(nullptr), make_expr_stmt(make_var_expr("ghost"))})));
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(ReturnStatements, UnreachableExprAfterReturnReportsTypeError) {
+  AddFunc(make_func(
+      "main", true, {}, TYPE_UNIT,
+      make_block({make_return(nullptr), make_expr_stmt(make_binary_expr(
+                                            OP_ADD, make_int_expr(1), make_string_expr("bad")))})));
+  ExpectSemanticError(ERR_TYPE);
 }
 
 TEST_F(ReturnStatements, UnreachableCodeAfterReturnReportsImmutable) {
@@ -1305,6 +1581,24 @@ TEST_F(ControlFlowAndScoping, IfConditionAcceptsBoolean) {
   ExpectSemanticOk();
 }
 
+TEST_F(ControlFlowAndScoping, IfConditionAcceptsVariableComparisonsAndWidens) {
+  StmtNode* v_i = make_var_def(false, "i", TYPE_INT, make_int_expr(3));
+  StmtNode* v_d = make_var_def(false, "d", TYPE_DOUBLE, make_double_expr(3.5));
+  ExprNode* read_i = make_var_expr("i");
+  ExprNode* read_d = make_var_expr("d");
+  ExprNode* cond = make_binary_expr(OP_LE, read_i, read_d);
+  StmtNode* if_stmt = make_if(cond, make_block({make_expr_stmt(make_unit_expr())}),
+                              make_block({make_expr_stmt(make_unit_expr())}));
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v_i, v_d, if_stmt})));
+
+  ExpectSemanticOk();
+  EXPECT_EQ(cond->type, TYPE_BOOLEAN);
+  VerifyVarExpr(read_i, v_i->data.stmt_var_def.sym, TYPE_INT);
+  VerifyVarExpr(read_d, v_d->data.stmt_var_def.sym, TYPE_DOUBLE);
+  VerifyIntToDoubleWrap(cond->data.kind_binary.left_operand, read_i);
+}
+
 TEST_F(ControlFlowAndScoping, IfConditionRejectsNonBooleanTypes) {
   const DataType invalid_types[] = {TYPE_INT,  TYPE_DOUBLE,  TYPE_STRING,
                                     TYPE_UNIT, TYPE_UNKNOWN, TYPE_ANY};
@@ -1325,6 +1619,25 @@ TEST_F(ControlFlowAndScoping, IfConditionRejectsNonBooleanTypes) {
     }
     ast_program_destroy(prog);
   }
+}
+
+TEST_F(ControlFlowAndScoping, IfConditionRejectsArithmeticExprAndNonBoolVar) {
+  StmtNode* v_i = make_var_def(false, "i", TYPE_INT, make_int_expr(1));
+  StmtNode* if_stmt = make_if(make_binary_expr(OP_ADD, make_var_expr("i"), make_int_expr(1)),
+                              make_block({make_expr_stmt(make_unit_expr())}),
+                              make_block({make_expr_stmt(make_unit_expr())}));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v_i, if_stmt})));
+
+  ExpectSemanticError(ERR_TYPE);
+}
+
+TEST_F(ControlFlowAndScoping, IfConditionWithUndefinedVarReturnsUndef) {
+  StmtNode* if_stmt = make_if(make_binary_expr(OP_LT, make_var_expr("missing"), make_int_expr(5)),
+                              make_block({make_expr_stmt(make_unit_expr())}),
+                              make_block({make_expr_stmt(make_unit_expr())}));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({if_stmt})));
+
+  ExpectSemanticError(ERR_UNDEF);
 }
 
 TEST_F(ControlFlowAndScoping, WhileConditionAcceptsBoolean) {
@@ -1354,6 +1667,14 @@ TEST_F(ControlFlowAndScoping, WhileConditionRejectsNonBooleanTypes) {
   }
 }
 
+TEST_F(ControlFlowAndScoping, WhileConditionWithUndefinedVarReturnsUndef) {
+  StmtNode* w = make_while(make_binary_expr(OP_GT, make_var_expr("missing"), make_int_expr(0)),
+                           make_block({make_expr_stmt(make_unit_expr())}));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({w})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
 TEST_F(ControlFlowAndScoping, ThenAndElseBranchesHaveIndependentScopes) {
   StmtNode* then_v = make_var_def(true, "x", TYPE_INT, make_int_expr(1));
   StmtNode* then_a = make_assign("x", make_int_expr(2));
@@ -1370,6 +1691,15 @@ TEST_F(ControlFlowAndScoping, ThenAndElseBranchesHaveIndependentScopes) {
   EXPECT_NE(then_v->data.stmt_var_def.sym, else_v->data.stmt_var_def.sym);
   EXPECT_EQ(then_a->data.stmt_assign.sym, then_v->data.stmt_var_def.sym);
   EXPECT_EQ(else_a->data.stmt_assign.sym, else_v->data.stmt_var_def.sym);
+}
+
+TEST_F(ControlFlowAndScoping, ThenBranchVarNotVisibleInElseBranch) {
+  StmtNode* if_stmt = make_if(
+      make_bool_cond(), make_block({make_var_def(false, "onlyThen", TYPE_INT, make_int_expr(1))}),
+      make_block({make_expr_stmt(make_var_expr("onlyThen"))}));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({if_stmt})));
+
+  ExpectSemanticError(ERR_UNDEF);
 }
 
 TEST_F(ControlFlowAndScoping, ElseBlockVariableDoesNotLeakOutside) {
@@ -1391,20 +1721,46 @@ TEST_F(ControlFlowAndScoping, WhileBodyVariableDoesNotLeakOutside) {
   ExpectSemanticError(ERR_UNDEF);
 }
 
+TEST_F(ControlFlowAndScoping, WhileBodyVariableNotVisibleInCondition) {
+  StmtNode* w = make_while(make_binary_expr(OP_LT, make_var_expr("loopVar"), make_int_expr(10)),
+                           make_block({make_var_def(true, "loopVar", TYPE_INT, make_int_expr(0))}));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({w})));
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
+TEST_F(ControlFlowAndScoping, VariableFromAnotherFunctionIsNotInScope) {
+  FuncDef* other =
+      make_func("other", false, {{"secret", TYPE_INT}}, TYPE_UNIT,
+                make_block({make_var_def(false, "local", TYPE_INT, make_int_expr(1))}));
+  FuncDef* main_fn =
+      make_func("main", true, {}, TYPE_UNIT, make_block({make_expr_stmt(make_var_expr("local"))}));
+  AddFunc(other);
+  AddFunc(main_fn);
+
+  ExpectSemanticError(ERR_UNDEF);
+}
+
 TEST_F(ControlFlowAndScoping, DeepNestedShadowingResolvesAndRestoresSymbols) {
   StmtNode* v0 = make_var_def(true, "x", TYPE_INT, make_int_expr(0));
   StmtNode* v1 = make_var_def(true, "x", TYPE_DOUBLE, make_double_expr(1.0));
   StmtNode* v2 = make_var_def(true, "x", TYPE_STRING, make_string_expr("lvl2"));
 
+  ExprNode* r2 = make_var_expr("x");
+  ExprNode* r1 = make_var_expr("x");
+  ExprNode* r0 = make_var_expr("x");
+
   StmtNode* a2 = make_assign("x", make_string_expr("lvl2_upd"));
   StmtNode* a1 = make_assign("x", make_double_expr(1.5));
   StmtNode* a0 = make_assign("x", make_int_expr(9));
 
-  StmtNode* inner_while = make_while(make_bool_cond(), make_block({v2, a2}));
-  StmtNode* outer_if = make_if(make_bool_cond(), make_block({v1, inner_while, a1}),
-                               make_block({make_expr_stmt(make_unit_expr())}));
+  StmtNode* inner_while = make_while(make_bool_cond(), make_block({v2, make_expr_stmt(r2), a2}));
+  StmtNode* outer_if =
+      make_if(make_bool_cond(), make_block({v1, inner_while, make_expr_stmt(r1), a1}),
+              make_block({make_expr_stmt(make_unit_expr())}));
 
-  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({v0, outer_if, a0})));
+  AddFunc(
+      make_func("main", true, {}, TYPE_UNIT, make_block({v0, outer_if, make_expr_stmt(r0), a0})));
 
   ExpectSemanticOk();
   ASSERT_NE(v0->data.stmt_var_def.sym, nullptr);
@@ -1414,6 +1770,10 @@ TEST_F(ControlFlowAndScoping, DeepNestedShadowingResolvesAndRestoresSymbols) {
   EXPECT_NE(v0->data.stmt_var_def.sym, v1->data.stmt_var_def.sym);
   EXPECT_NE(v1->data.stmt_var_def.sym, v2->data.stmt_var_def.sym);
   EXPECT_NE(v0->data.stmt_var_def.sym, v2->data.stmt_var_def.sym);
+
+  VerifyVarExpr(r2, v2->data.stmt_var_def.sym, TYPE_STRING);
+  VerifyVarExpr(r1, v1->data.stmt_var_def.sym, TYPE_DOUBLE);
+  VerifyVarExpr(r0, v0->data.stmt_var_def.sym, TYPE_INT);
 
   EXPECT_EQ(a2->data.stmt_assign.sym, v2->data.stmt_var_def.sym);
   EXPECT_EQ(a1->data.stmt_assign.sym, v1->data.stmt_var_def.sym);
@@ -1570,6 +1930,21 @@ TEST_F(ReturnTypeResolution, ExplicitDoubleEndsWithIntExprWidensInPlace) {
   VerifyFunctionPostconditions(fd, TYPE_DOUBLE, true);
 }
 
+TEST_F(ReturnTypeResolution, ExplicitDoubleEndsWithIntBinaryExprWidensInPlace) {
+  ExprNode* sum = make_binary_expr(OP_ADD, make_var_expr("a"), make_var_expr("b"));
+  StmtNode* final_stmt = make_expr_stmt(sum);
+  FuncDef* fd = make_func("addAsDouble", false, {{"a", TYPE_INT}, {"b", TYPE_INT}}, TYPE_DOUBLE,
+                          make_block({final_stmt}));
+
+  AddFunc(make_minimal_main());
+  AddFunc(fd);
+
+  ExpectSemanticOk();
+  EXPECT_EQ(sum->type, TYPE_INT);
+  VerifyIntToDoubleWrap(final_stmt->data.stmt_expr.expr, sum);
+  VerifyFunctionPostconditions(fd, TYPE_DOUBLE, true);
+}
+
 TEST_F(ReturnTypeResolution, ExplicitIntEndsWithDoubleExprReturnsTypeError) {
   AddFunc(make_minimal_main());
   AddFunc(make_func("f", false, {}, TYPE_INT, make_block({make_expr_stmt(make_double_expr(1.5))})));
@@ -1690,6 +2065,29 @@ TEST_F(ReturnTypeResolution, ImplicitFuncInfersFromFinalExprAllBaseTypes) {
   VerifyFunctionPostconditions(fu, TYPE_UNIT, false);
 }
 
+TEST_F(ReturnTypeResolution, ImplicitFuncInfersFromBinaryExpressions) {
+  FuncDef* fi = make_func("sumInt", false, {{"a", TYPE_INT}, {"b", TYPE_INT}}, TYPE_UNKNOWN,
+                          make_block({make_expr_stmt(
+                              make_binary_expr(OP_ADD, make_var_expr("a"), make_var_expr("b")))}));
+  FuncDef* fd = make_func("sumMixed", false, {{"a", TYPE_INT}, {"b", TYPE_DOUBLE}}, TYPE_UNKNOWN,
+                          make_block({make_expr_stmt(
+                              make_binary_expr(OP_ADD, make_var_expr("a"), make_var_expr("b")))}));
+  FuncDef* fs = make_func(
+      "concatStr", false, {{"a", TYPE_STRING}, {"b", TYPE_STRING}}, TYPE_UNKNOWN,
+      make_block(
+          {make_expr_stmt(make_binary_expr(OP_ADD, make_var_expr("a"), make_var_expr("b")))}));
+
+  AddFunc(make_minimal_main());
+  AddFunc(fi);
+  AddFunc(fd);
+  AddFunc(fs);
+
+  ExpectSemanticOk();
+  VerifyFunctionPostconditions(fi, TYPE_INT, false);
+  VerifyFunctionPostconditions(fd, TYPE_DOUBLE, false);
+  VerifyFunctionPostconditions(fs, TYPE_STRING, false);
+}
+
 TEST_F(ReturnTypeResolution, ImplicitFuncInfersUnitFromVarDefAssignWhile) {
   FuncDef* f_vd = make_func("fVd", false, {}, TYPE_UNKNOWN,
                             make_block({make_var_def(false, "x", TYPE_INT, make_int_expr(1))}));
@@ -1796,8 +2194,172 @@ TEST_F(ReturnTypeResolution, ImplicitFuncEndsWithNestedIfNonUnitLeafReturnsTypeE
   ExpectSemanticError(ERR_TYPE);
 }
 
+TEST_F(ReturnTypeResolution, SpecFactorialFunctionEndToEndSucceeds) {
+  // Mirrors the factorial function from IFJ26 spec section 2:
+  //   def factorial(n: Int): Int =
+  //     var result = 1
+  //     var i: Int = n
+  //     while i > 1 do
+  //       result = result * i
+  //       i = i - 1
+  //     result
+  StmtNode* v_result = make_var_def(true, "result", TYPE_UNKNOWN, make_int_expr(1));
+  ExprNode* read_n = make_var_expr("n");
+  StmtNode* v_i = make_var_def(true, "i", TYPE_INT, read_n);
+  StmtNode* mul_assign =
+      make_assign("result", make_binary_expr(OP_MUL, make_var_expr("result"), make_var_expr("i")));
+  StmtNode* dec_assign =
+      make_assign("i", make_binary_expr(OP_SUB, make_var_expr("i"), make_int_expr(1)));
+  StmtNode* loop = make_while(make_binary_expr(OP_GT, make_var_expr("i"), make_int_expr(1)),
+                              make_block({mul_assign, dec_assign}));
+  ExprNode* final_result = make_var_expr("result");
+
+  FuncDef* fact = make_func("factorial", false, {{"n", TYPE_INT}}, TYPE_INT,
+                            make_block({v_result, v_i, loop, make_expr_stmt(final_result)}));
+  AddFunc(fact);
+  AddFunc(make_minimal_main());
+
+  ExpectSemanticOk();
+  VerifyFunctionPostconditions(fact, TYPE_INT, true);
+  VerifyVarDefPostconditions(v_result, TYPE_INT, true);
+  VerifyVarDefPostconditions(v_i, TYPE_INT, true);
+  ASSERT_EQ(fact->sym->data.func.local_count, 3u);
+  VerifyVarExpr(read_n, fact->sym->data.func.locals[0], TYPE_INT);
+  VerifyVarExpr(final_result, v_result->data.stmt_var_def.sym, TYPE_INT);
+  EXPECT_EQ(mul_assign->data.stmt_assign.sym, v_result->data.stmt_var_def.sym);
+  EXPECT_EQ(dec_assign->data.stmt_assign.sym, v_i->data.stmt_var_def.sym);
+}
+
 // ============================================================================
-// 9. OnDemandResolveFunc
+// 9. ExpressionsInStatements (Base Spec Section 3)
+// ============================================================================
+
+TEST_F(ExpressionsInStatements, ArithmeticOperatorsAndIntToDoublePromotion) {
+  ExprNode* add_ii = make_binary_expr(OP_ADD, make_int_expr(1), make_int_expr(2));
+  ExprNode* sub_dd = make_binary_expr(OP_SUB, make_double_expr(5.0), make_double_expr(2.5));
+  ExprNode* left_i = make_int_expr(3);
+  ExprNode* mul_id = make_binary_expr(OP_MUL, left_i, make_double_expr(2.0));
+  ExprNode* right_i = make_int_expr(4);
+  ExprNode* div_di = make_binary_expr(OP_DIV, make_double_expr(8.0), right_i);
+  ExprNode* div_ii = make_binary_expr(OP_DIV, make_int_expr(7), make_int_expr(2));
+
+  StmtNode* s1 = make_var_def(false, "a", TYPE_UNKNOWN, add_ii);
+  StmtNode* s2 = make_var_def(false, "b", TYPE_UNKNOWN, sub_dd);
+  StmtNode* s3 = make_var_def(false, "c", TYPE_UNKNOWN, mul_id);
+  StmtNode* s4 = make_var_def(false, "d", TYPE_UNKNOWN, div_di);
+  StmtNode* s5 = make_var_def(false, "e", TYPE_UNKNOWN, div_ii);
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({s1, s2, s3, s4, s5})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(s1, TYPE_INT, false);
+  VerifyVarDefPostconditions(s2, TYPE_DOUBLE, false);
+  VerifyVarDefPostconditions(s3, TYPE_DOUBLE, false);
+  VerifyVarDefPostconditions(s4, TYPE_DOUBLE, false);
+  VerifyVarDefPostconditions(s5, TYPE_INT, false);
+  VerifyIntToDoubleWrap(mul_id->data.kind_binary.left_operand, left_i);
+  VerifyIntToDoubleWrap(div_di->data.kind_binary.right_operand, right_i);
+}
+
+TEST_F(ExpressionsInStatements, StringConcatenationSucceedsAndRejectsInvalidOps) {
+  StmtNode* valid =
+      make_var_def(false, "s", TYPE_UNKNOWN,
+                   make_binary_expr(OP_ADD, make_string_expr("IFJ"), make_string_expr("26")));
+  AddFunc(make_func("main", true, {}, TYPE_UNIT, make_block({valid})));
+
+  ExpectSemanticOk();
+  VerifyVarDefPostconditions(valid, TYPE_STRING, false);
+
+  // Invalid string / unit / mixed arithmetic combinations must return ERR_TYPE.
+  const struct {
+    decltype(OP_ADD) op;
+    DataType lhs;
+    DataType rhs;
+  } bad_cases[] = {
+      {OP_ADD, TYPE_STRING, TYPE_INT},    {OP_ADD, TYPE_INT, TYPE_STRING},
+      {OP_ADD, TYPE_STRING, TYPE_DOUBLE}, {OP_ADD, TYPE_STRING, TYPE_UNIT},
+      {OP_SUB, TYPE_STRING, TYPE_STRING}, {OP_MUL, TYPE_STRING, TYPE_INT},
+      {OP_DIV, TYPE_STRING, TYPE_STRING}, {OP_ADD, TYPE_UNIT, TYPE_INT},
+      {OP_ADD, TYPE_UNIT, TYPE_UNIT},
+  };
+
+  for (const auto& c : bad_cases) {
+    Program* prog = nullptr;
+    ASSERT_EQ(ast_program_create(&prog), ERR_OK);
+    ExprNode* expr = make_binary_expr(c.op, make_typed_expr(c.lhs), make_typed_expr(c.rhs));
+    ASSERT_EQ(ast_program_add_func(
+                  prog, make_func("main", true, {}, TYPE_UNIT, make_block({make_expr_stmt(expr)}))),
+              ERR_OK);
+
+    SymTable* out = nullptr;
+    EXPECT_EQ(statement_semantic(prog, &out), ERR_TYPE);
+    EXPECT_EQ(out, nullptr);
+    if (out != nullptr) symtable_destroy(out);
+    ast_program_destroy(prog);
+  }
+}
+
+TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsValidCombinations) {
+  ExprNode* int_lhs = make_int_expr(1);
+  ExprNode* mixed_lt = make_binary_expr(OP_LT, int_lhs, make_double_expr(2.5));
+  ExprNode* str_ge = make_binary_expr(OP_GE, make_string_expr("b"), make_string_expr("a"));
+  ExprNode* unit_eq = make_binary_expr(OP_EQ, make_unit_expr(), make_unit_expr());
+  ExprNode* int_rhs = make_int_expr(3);
+  ExprNode* mixed_ne = make_binary_expr(OP_NE, make_double_expr(3.0), int_rhs);
+  ExprNode* str_eq = make_binary_expr(OP_EQ, make_string_expr("x"), make_string_expr("x"));
+
+  auto unit_if = [](ExprNode* cond) {
+    return make_if(cond, make_block({make_expr_stmt(make_unit_expr())}),
+                   make_block({make_expr_stmt(make_unit_expr())}));
+  };
+
+  AddFunc(make_func("main", true, {}, TYPE_UNIT,
+                    make_block({unit_if(mixed_lt), unit_if(str_ge), unit_if(unit_eq),
+                                unit_if(mixed_ne), unit_if(str_eq)})));
+
+  ExpectSemanticOk();
+  EXPECT_EQ(mixed_lt->type, TYPE_BOOLEAN);
+  EXPECT_EQ(str_ge->type, TYPE_BOOLEAN);
+  EXPECT_EQ(unit_eq->type, TYPE_BOOLEAN);
+  EXPECT_EQ(mixed_ne->type, TYPE_BOOLEAN);
+  EXPECT_EQ(str_eq->type, TYPE_BOOLEAN);
+  VerifyIntToDoubleWrap(mixed_lt->data.kind_binary.left_operand, int_lhs);
+  VerifyIntToDoubleWrap(mixed_ne->data.kind_binary.right_operand, int_rhs);
+}
+
+TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsRejectIncompatibleTypes) {
+  const struct {
+    decltype(OP_LT) op;
+    DataType lhs;
+    DataType rhs;
+  } bad_cases[] = {
+      {OP_LT, TYPE_INT, TYPE_STRING},      {OP_LE, TYPE_STRING, TYPE_DOUBLE},
+      {OP_GT, TYPE_UNIT, TYPE_UNIT},       {OP_GE, TYPE_BOOLEAN, TYPE_INT},
+      {OP_EQ, TYPE_INT, TYPE_STRING},      {OP_NE, TYPE_STRING, TYPE_UNIT},
+      {OP_EQ, TYPE_DOUBLE, TYPE_UNIT},     {OP_EQ, TYPE_BOOLEAN, TYPE_BOOLEAN},
+      {OP_NE, TYPE_BOOLEAN, TYPE_BOOLEAN},
+  };
+
+  for (const auto& c : bad_cases) {
+    Program* prog = nullptr;
+    ASSERT_EQ(ast_program_create(&prog), ERR_OK);
+    ExprNode* cond = make_binary_expr(c.op, make_typed_expr(c.lhs), make_typed_expr(c.rhs));
+    StmtNode* if_stmt = make_if(cond, make_block({make_expr_stmt(make_unit_expr())}),
+                                make_block({make_expr_stmt(make_unit_expr())}));
+    ASSERT_EQ(
+        ast_program_add_func(prog, make_func("main", true, {}, TYPE_UNIT, make_block({if_stmt}))),
+        ERR_OK);
+
+    SymTable* out = nullptr;
+    EXPECT_EQ(statement_semantic(prog, &out), ERR_TYPE);
+    EXPECT_EQ(out, nullptr);
+    if (out != nullptr) symtable_destroy(out);
+    ast_program_destroy(prog);
+  }
+}
+
+// ============================================================================
+// 10. OnDemandResolveFunc
 // ============================================================================
 
 TEST_F(OnDemandResolveFunc, NullFuncSymReturnsInternal) {
@@ -1899,6 +2461,26 @@ TEST_F(OnDemandResolveFunc, ResolvesImplicitFuncOnDemandAndUpdatesAstAndSymtable
   EXPECT_EQ(asgn->data.stmt_assign.sym, vd->data.stmt_var_def.sym);
 }
 
+TEST_F(OnDemandResolveFunc, ResolvesImplicitFuncUsingParamsAndBinaryExpr) {
+  ExprNode* read_a = make_var_expr("a");
+  ExprNode* read_b = make_var_expr("b");
+  ExprNode* sum = make_binary_expr(OP_ADD, read_a, read_b);
+  FuncDef* fn = make_func("mix", false, {{"a", TYPE_INT}, {"b", TYPE_DOUBLE}}, TYPE_UNKNOWN,
+                          make_block({make_expr_stmt(sum)}));
+
+  Symbol* sym = RegisterManualFunc(fn, false, ANALYSIS_NONE);
+  ASSERT_NE(sym, nullptr);
+
+  ASSERT_EQ(sem_resolve_func(sym, symtable_), ERR_OK);
+  EXPECT_EQ(sym->data.func.analysis_state, ANALYSIS_DONE);
+  EXPECT_EQ(sym->data.func.return_type, TYPE_DOUBLE);
+  EXPECT_EQ(fn->return_type, TYPE_DOUBLE);
+  ASSERT_EQ(sym->data.func.local_count, 2u);
+  VerifyVarExpr(read_a, sym->data.func.locals[0], TYPE_INT);
+  VerifyVarExpr(read_b, sym->data.func.locals[1], TYPE_DOUBLE);
+  VerifyIntToDoubleWrap(sum->data.kind_binary.left_operand, read_a);
+}
+
 TEST_F(OnDemandResolveFunc, PreservesCallerFunctionAndNestedScopeDuringResolution) {
   FuncDef* caller_fn = make_minimal_main("caller", TYPE_UNIT);
   Symbol* caller_sym = RegisterManualFunc(caller_fn, true, ANALYSIS_IN_PROGRESS);
@@ -1952,7 +2534,7 @@ TEST_F(OnDemandResolveFunc, PropagatesUndefErrorFromResolvedBody) {
 }
 
 TEST_F(OnDemandResolveFunc, PropagatesImmutableErrorFromResolvedBody) {
-  FuncDef* fn = make_func("badImmut", false, {{"p", TYPE_INT}}, TYPE_UNKNOWN,
+  FuncDef* fn = make_func("badImmut", false, {{"p", TYPE_INT}}, TYPE_UNIT,
                           make_block({make_assign("p", make_int_expr(2))}));
   Symbol* sym = RegisterManualFunc(fn, false, ANALYSIS_NONE);
   ASSERT_NE(sym, nullptr);
