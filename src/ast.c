@@ -158,6 +158,22 @@ ErrorCode ast_expr_create_variable(const char* name, int line, ExprNode** expr_n
   return ERR_OK;
 }
 
+// rozsireni
+ErrorCode ast_expr_create_bool(bool truth_value, int line, ExprNode** expr_node) {
+  ExprNode* new_node = (ExprNode*)malloc(sizeof(ExprNode));
+  if (new_node == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  new_node->kind = KIND_BOOL;
+  new_node->type = TYPE_BOOLEAN;
+  new_node->line = line;
+  new_node->data.kind_bool.truth_value = truth_value;
+
+  *expr_node = new_node;
+  return ERR_OK;
+}
+
 // Expression tree destroy function
 
 void ast_expr_destroy(ExprNode* expr_node) {
