@@ -35,6 +35,9 @@ typedef struct VarData {
 
 /* ==== Function symbol data ==== */
 
+// forward declaration of AST function node
+struct FuncDef;
+
 /** @brief state of return type analysis for a function */
 typedef enum AnalysisState {
   ANALYSIS_NONE = 0,     // header known
@@ -82,6 +85,8 @@ typedef struct FuncData {
   struct Symbol** locals;  // list of every declared local variable
   size_t local_count;
   size_t local_capacity;
+
+  struct FuncDef* node;  // pointer to func def node in AST
 } FuncData;
 
 /* ==== Symbol struct ==== */
@@ -200,7 +205,7 @@ ErrorCode symtable_scope_pop(SymTable* table);
 /**
  * @brief begins analysis of a function body
  *
- * saves the current scope and function, creates the body scope with the global scope as its parent, declares the parameters
+ * saves the current scope and function, creates param scope with global as its parent, declares the parameters and creates body scope
  *
  * @param[in,out] table pointer to symtable
  * @param[in] func_symbol symbol of function being stepped into (SYM_FUNC)
