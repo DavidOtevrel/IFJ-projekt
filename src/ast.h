@@ -581,6 +581,20 @@ ErrorCode ast_block_add(Block* block, StmtNode* stmt_node);
  */
 ErrorCode ast_program_add_func(Program* program, FuncDef* func);
 
+// Argument destroy functions
+
+/**
+ * @brief frees the contents of an argument list and zeroes it
+ * 
+ * @param[in] arg_list argument list
+ */
+void ast_arglist_destroy(ArgList* arg_list);
+
+/**
+ * @brief frees each argument list, and the structure itself
+ */
+void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
+
 // Expression tree destroy function
 
 /**
@@ -599,18 +613,6 @@ void ast_expr_destroy(ExprNode* expr_node);
  * @param[in] stmt_node statement, NULL is allowed
  */
 void ast_stmt_destroy(StmtNode* stmt_node);
-
-/**
- * @brief frees the contents of an argument list and zeroes it
- * 
- * @param[in] arg_list argument list
- */
-void ast_arglist_destroy(ArgList* arg_list);
-
-/**
- * @brief frees each argument list, and the structure itself
- */
-void ast_arglists_destroy(ArgList* arg_lists, int arg_list_count);
 
 /**
  * @brief frees the block including all its statements
