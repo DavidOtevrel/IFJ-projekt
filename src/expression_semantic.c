@@ -226,11 +226,14 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
       expr_node->kind == KIND_INT_TO_DOUBLE || expr_node->kind == KIND_STRING ||
       expr_node->kind == KIND_UNIT) {  // explicitni literaly uz nastavene z ast
     return ERR_OK;
-  } else if (expr_node->kind == KIND_UNARY) {
+  }
+  if (expr_node->kind == KIND_UNARY) {
     return analyze_unary(expr_node, table);
-  } else if (expr_node->kind == KIND_BINARY) {
+  }
+  if (expr_node->kind == KIND_BINARY) {
     return analyze_binary(expr_node, table);
-  } else if (expr_node->kind == KIND_VARIABLE) {
+  }
+  if (expr_node->kind == KIND_VARIABLE) {
     return analyze_variable(expr_node, table);
   }
 
