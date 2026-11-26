@@ -25,6 +25,34 @@
 #include "expression_syntactic.h"
 #include "scanner.h"
 
+/* TEMPORARY STUBS: remove when the real implementations are merged into ast.c */
+
+ErrorCode ast_arglist_add(ArgList *argument_list, ExprNode *expr_node) {
+  (void)argument_list;
+  (void)expr_node;
+  volatile ErrorCode res = ERR_INTERNAL;
+  return res;
+}
+
+ErrorCode ast_arglists_add(ArgList **arg_lists, int *arg_list_count, ArgList argument_list) {
+  (void)arg_lists;
+  (void)arg_list_count;
+  (void)argument_list;
+  volatile ErrorCode res = ERR_INTERNAL;
+  return res;
+}
+
+ErrorCode ast_expr_create_call(const char *name, ArgList *arg_lists, int arg_list_count, int line,
+                               ExprNode **expr_node) {
+  (void)name;
+  (void)arg_lists;
+  (void)arg_list_count;
+  (void)line;
+  (void)expr_node;
+  volatile ErrorCode res = ERR_INTERNAL;
+  return res;
+}
+
 /** @brief State of the parser. */
 typedef struct Parser {
   FILE *input;  /**< source file */
