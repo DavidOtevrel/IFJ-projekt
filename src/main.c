@@ -32,7 +32,7 @@ int main(void) {
   }
 
   // 3) Code generation
-  codegen_generate_program(program);
+  err = codegen_generate_program(program);
 
 cleanup:
   if (symtable != NULL) {
