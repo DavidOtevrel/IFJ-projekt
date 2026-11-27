@@ -3,7 +3,6 @@
  * @file expression_semantic.c
  *
  * @brief implementation of semantic analysis of expressions
- * 
  * @author Anna Svačinová (xsvacia00)
  */
 #include "expression_semantic.h"
@@ -353,6 +352,34 @@ static ErrorCode analyze_call(ExprNode* expr_node, SymTable* table) {
   return ERR_OK;
 }
 
+/**
+ * @brief analyzes an interpolated string node
+ *
+ * @param[in,out] expr_node interpolated string node
+ * @param[in,out] table symbol table
+ * @return ERR_OK on success, ERR_TYPE on invalid part type,
+ *         or an error code from part analysis
+ */
+static ErrorCode analyze_interp_string(ExprNode* expr_node, SymTable* table) {
+  for (int i = 0; i < expr_node->data.kind_interp_string.part_count; i++) {  // kazda cast
+    ErrorCode error_code = expression_semantic(expr_node->data.kind_interp_string.parts[i], table);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+
+    if (expr_node->data.kind_interp_string.parts[i]->type != TYPE_INT &&
+        expr_node->data.kind_interp_string.parts[i]->type != TYPE_STRING &&
+        expr_node->data.kind_interp_string.parts[i]->type != TYPE_DOUBLE &&
+        expr_node->data.kind_interp_string.parts[i]->type != TYPE_UNIT &&
+        expr_node->data.kind_interp_string.parts[i]->type != TYPE_BOOLEAN) {
+      return ERR_TYPE;
+    }
+  }
+
+  expr_node->type = TYPE_STRING;
+  return ERR_OK;
+}
+
 // Main expression semantic analysis function
 
 ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
@@ -377,6 +404,9 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   }
   if (expr_node->kind == KIND_CALL) {
     return analyze_call(expr_node, table);
+  }
+  if (expr_node->kind == KIND_INTERP_STRING) {
+    return analyze_interp_string(expr_node, table);
   }
 
   return ERR_INTERNAL;
