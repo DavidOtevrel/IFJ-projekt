@@ -15,7 +15,6 @@
 
 #define INIT_TABLE_SIZE 8  // 2ˆ3
 
-//TODO: DELETED state shouldn't(?) be necessary because of scopes
 typedef enum BucketState { BUCKET_EMPTY = 0, BUCKET_OCCUPIED, BUCKET_DELETED } BucketState;
 
 // bucket = indexes of the hash table array + metadata (the where and in what state)
