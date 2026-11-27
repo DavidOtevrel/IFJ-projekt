@@ -244,6 +244,9 @@ static void stack_clear(Stack* stack) {
 /**
  * @brief converts a token type to a terminal class of the precedence table
  *
+ * an identifier is always converted to TCLASS_ID, the caller changes it to TCLASS_FUNC
+ * if the identifier is followed by '('
+ *
  * @param[in] type token type from the scanner
  * @param[in] prev_operand_or_rparen true if the previous token was an operand or ')'
  * @return terminal class of the token
@@ -308,10 +311,27 @@ static TableTerminalClass token_to_terminal_class(TokenType type, bool prev_oper
     case TOKEN_OR:
       return TCLASS_OR;
 
+    // ,
+    case TOKEN_COMMA:
+      return TCLASS_COMMA;
+
     // $
     default:
       return TCLASS_EXPR_END;
   }
+}
+
+/**
+ * @brief tests whether the identifier returned by the last peek_token() is a function name
+ *
+ * @param[in] input source file opened for reading
+ * @return true if the next token after the peeked identifier is '(', false if not
+ */
+static bool peeked_identifier_is_call(FILE* input) {
+  Token next_token = peek_next_token(input, EOL_EXPR);
+  bool is_call = (next_token.type == TOKEN_LPAR);
+  free_token(&next_token);  // kopie z peek_next_token
+  return is_call;
 }
 
 /**
@@ -375,6 +395,121 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
 
 // Reduction function
 
+/**
+ * @brief tests whether the element is a terminal of the given class
+ *
+ * @param[in] elem element to test
+ * @param[in] terminal_class terminal class to compare with
+ * @return true if the element is a terminal of that class, false if not
+ */
+static bool is_terminal_of_class(const StackElem* elem, TableTerminalClass terminal_class) {
+  return (elem->kind == ELEM_TERMINAL && elem->data.elem_terminal.terminal_class == terminal_class);
+}
+
+/**
+ * @brief reads one argument list from the elements above the handle element
+ *
+ * @param[in] elems pointers to the elements above the handle in stack order (the top first),
+ *                  so the source is read from the higher index to the lower
+ * @param[in,out] index index of '(' in elems, after success index of the element after ')'
+ *                      (-1 if there is none)
+ * @param[in,out] arg_list empty argument list to fill
+ * @return ERR_OK on success, ERR_SYNTAX if the elements do not form an argument list, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode parse_arg_list(StackElem** elems, int* index, ArgList* arg_list) {
+  if (*index < 0 || !is_terminal_of_class(elems[*index], TCLASS_LPAREN)) {
+    return ERR_SYNTAX;
+  }
+  (*index)--;  // za '('
+
+  // 18: f(), 19: f(E), 20: f(E,...E)
+  ErrorCode error_code = ERR_OK;
+  while (error_code == ERR_OK && *index >= 0 &&
+         !is_terminal_of_class(elems[*index], TCLASS_RPAREN)) {
+    // argument
+    if (elems[*index]->kind != ELEM_EXPR_NODE) {
+      error_code = ERR_SYNTAX;
+    } else {
+      error_code = ast_arglist_add(arg_list, elems[*index]->data.elem_expr_node.expr_node);
+      if (error_code == ERR_OK) {
+        elems[*index]->data.elem_expr_node.expr_node = NULL;
+        (*index)--;
+      }
+    }
+
+    // carka nebo ')' (za poslednim argumentem carka byt nemusi)
+    if (error_code == ERR_OK && *index >= 0 && is_terminal_of_class(elems[*index], TCLASS_COMMA)) {
+      (*index)--;
+    } else if (error_code == ERR_OK &&
+               (*index < 0 || !is_terminal_of_class(elems[*index], TCLASS_RPAREN))) {
+      error_code = ERR_SYNTAX;
+    }
+  }
+
+  // zaviraci zavorka
+  if (error_code == ERR_OK && (*index < 0 || !is_terminal_of_class(elems[*index], TCLASS_RPAREN))) {
+    error_code = ERR_SYNTAX;
+  }
+  if (error_code != ERR_OK) {
+    ast_arglist_destroy(arg_list);
+    return error_code;
+  }
+  (*index)--;  // za ')'
+  return ERR_OK;
+}
+
+/**
+ * @brief builds a function call node from the elements above the handle element
+ *
+ * @param[in,out] stack stack with the elements, the expression nodes of the arguments are taken over by the new node
+ * @param[in] elem_count number of the elements above the handle element
+ * @param[out] expr_node the new function call node
+ * @return ERR_OK on success, ERR_SYNTAX if the elements do not form a call, ERR_INTERNAL on alloc failure
+ */
+static ErrorCode reduce_call(Stack* stack, int elem_count, ExprNode** expr_node) {
+  if (elem_count < 3) {  // nejmene f ( )
+    return ERR_SYNTAX;
+  }
+
+  StackElem** elems = (StackElem**)malloc((size_t)elem_count * sizeof(StackElem*));
+  if (elems == NULL) {
+    return ERR_INTERNAL;
+  }
+  StackElem* elem = stack->top;
+  for (int i = 0; i < elem_count; i++) {  // prochazime prvky nad prvkem handle
+    elems[i] = elem;
+    elem = elem->next;
+  }
+
+  // 21: f(...)...(...)
+  ArgList* arg_lists = NULL;
+  int arg_list_count = 0;
+  ErrorCode error_code = ERR_OK;
+  int index = elem_count - 2;  // prvni prvek za jmenem funkce
+  while (error_code == ERR_OK && index >= 0) {
+    ArgList arg_list = {NULL, 0};
+    error_code = parse_arg_list(elems, &index, &arg_list);  // pri chybe uvolni seznam sama
+    if (error_code == ERR_OK) {
+      error_code = ast_arglists_add(&arg_lists, &arg_list_count, arg_list);
+      if (error_code != ERR_OK) {
+        ast_arglist_destroy(&arg_list);
+      }
+    }
+  }
+
+  if (error_code == ERR_OK) {
+    StackElem* func_elem = elems[elem_count - 1];
+    error_code =
+        ast_expr_create_call(func_elem->data.elem_terminal.token.str, arg_lists, arg_list_count,
+                             func_elem->data.elem_terminal.token.line, expr_node);
+  }
+  if (error_code != ERR_OK) {
+    ast_arglists_destroy(arg_lists, arg_list_count);
+  }
+  free(elems);
+  return error_code;
+}
+
 // 1 prvek
 // 14: E -> i
 
@@ -398,6 +533,12 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
 // 16: E -> E && E
 // 17: E -> E || E
 
+// call
+// 18: E -> f()
+// 19: E -> f(E)
+// 20: E -> f(E, ..., E)
+// 21: E -> f(...)...(...)
+
 /**
  * @brief reduces elements above the topmost handle element into one expression node element
  *
@@ -407,20 +548,27 @@ static ErrorCode token_to_operator(TokenType type, TableTerminalClass terminal_c
  * @return ERR_OK on success, ERR_SYNTAX if no rule matches, ERR_INTERNAL on missing handle or alloc failure
  */
 static ErrorCode reduce(Stack* stack) {
-  StackElem reduce_elems[3];  // pro otoceni poradi
-  int elem_count = 0;         // pocet prvku nad prvkem handle
+  StackElem reduce_elems[3];       // pro otoceni poradi
+  int elem_count = 0;              // pocet prvku nad prvkem handle
+  StackElem* deepest_elem = NULL;  // prvek primo nad prvkem handle
   StackElem* elem = stack->top;
   while (elem != NULL && elem->kind != ELEM_HANDLE) {
     if (elem_count < 3) {
       reduce_elems[elem_count] = *elem;
     }
     elem_count++;
+    deepest_elem = elem;
     elem = elem->next;
   }
   if (elem == NULL) {
     return ERR_INTERNAL;
   }
-  if (elem_count > 3) {  // nad prvkem handle vice nez 3 prvky
+
+  // volani funkce zacina jmenem funkce, ma libovolny pocet prvku
+  bool is_call = (deepest_elem != NULL && deepest_elem->kind == ELEM_TERMINAL &&
+                  deepest_elem->data.elem_terminal.terminal_class == TCLASS_FUNC);
+
+  if (elem_count > 3 && !is_call) {  // nad prvkem handle vice nez 3 prvky
     return ERR_SYNTAX;
   }
 
@@ -438,8 +586,10 @@ static ErrorCode reduce(Stack* stack) {
   ExprNode* new_expr_node = NULL;  // pro novy uzel
   ErrorCode error_code = ERR_SYNTAX;
 
-  if (elem_count == 1 && stack->top->kind == ELEM_TERMINAL &&
-      stack->top->data.elem_terminal.terminal_class == TCLASS_ID) {  // 14: E -> i
+  if (is_call) {  // 18-21: E -> f(...)...(...)
+    error_code = reduce_call(stack, elem_count, &new_expr_node);
+  } else if (elem_count == 1 && stack->top->kind == ELEM_TERMINAL &&
+             stack->top->data.elem_terminal.terminal_class == TCLASS_ID) {  // 14: E -> i
 
     if (stack->top->data.elem_terminal.token.type == TOKEN_IDENTIFIER) {
       error_code =
@@ -587,7 +737,10 @@ ErrorCode expression_syntactic(FILE* input, ExprNode** expr_node) {
       Token peeked_token = peek_token(input, EOL_EXPR);
       TableTerminalClass peeked_tclass =
           token_to_terminal_class(peeked_token.type, prev_operand_or_rparen);  // sloupec tabulky
-      free_token(&peeked_token);                                               // kopie z peek_token
+      if (peeked_token.type == TOKEN_IDENTIFIER && peeked_identifier_is_call(input)) {
+        peeked_tclass = TCLASS_FUNC;  // identifikator s '(' je jmeno funkce
+      }
+      free_token(&peeked_token);  // kopie z peek_token
 
       // uspech - na zasobniku "$ E" (bottom top)
       if (peeked_tclass == TCLASS_EXPR_END && stack.top != NULL &&
