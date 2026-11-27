@@ -282,10 +282,10 @@ TEST(CodegenStatements, MissingOptionalBlock) {
 }
 
 TEST(CodegenStatementsDeathTest, InvalidStatementNodes) {
-  EXPECT_EXIT(codegen_generate_statement(nullptr), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(nullptr));
   StmtNode n{};
   n.kind = STMT_FOR; // Optional CONTROL extension not implemented in current codegen.
-  EXPECT_EXIT(codegen_generate_statement(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(&n));
 }
 
 TEST(CodegenStatementsDeathTest, InvalidVariableSymbols) {
@@ -295,14 +295,14 @@ TEST(CodegenStatementsDeathTest, InvalidVariableSymbols) {
   StmtNode n{};
   n.kind = STMT_VAR_DEF;
   n.data.stmt_var_def.init = &value;
-  EXPECT_EXIT(codegen_generate_statement(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(&n));
   n.data.stmt_var_def.sym = &wrong;
-  EXPECT_EXIT(codegen_generate_statement(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(&n));
   StmtNode assign{};
   assign.kind = STMT_ASSIGN;
   assign.data.stmt_assign.value = &value;
-  EXPECT_EXIT(codegen_generate_statement(&assign), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(&assign));
   assign.data.stmt_assign.sym = &wrong;
-  EXPECT_EXIT(codegen_generate_statement(&assign), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_statement(&assign));
 }
 } // namespace

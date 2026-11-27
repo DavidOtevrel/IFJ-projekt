@@ -170,14 +170,12 @@ TEST(CodegenProgram, GeneratesFunctionBodies) {
 }
 
 TEST(CodegenProgramDeathTest, NullProgram) {
-  EXPECT_EXIT(codegen_generate_program(nullptr),
-              testing::ExitedWithCode(ERR_INTERNAL), "invalid program");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_program(nullptr));
 }
 
 TEST(CodegenProgramDeathTest, EmptyProgram) {
   Program program{};
-  EXPECT_EXIT(codegen_generate_program(&program),
-              testing::ExitedWithCode(ERR_INTERNAL), "missing main function");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_program(&program));
 }
 
 TEST(CodegenProgramDeathTest, MissingMain) {
@@ -186,7 +184,6 @@ TEST(CodegenProgramDeathTest, MissingMain) {
   TestFunction helper(name, label, false);
   FuncDef* functions[] = {&helper.function};
   auto program = make_program(functions, 1);
-  EXPECT_EXIT(codegen_generate_program(&program),
-              testing::ExitedWithCode(ERR_INTERNAL), "missing main function");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_program(&program));
 }
 }  // namespace
