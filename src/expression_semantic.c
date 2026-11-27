@@ -12,6 +12,7 @@
 
 #include "ast.h"
 #include "error.h"
+#include "statement_semantic.h"
 #include "symtable.h"
 
 // Int to double conversion function
@@ -219,27 +220,58 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
 }
 
 /**
- * @brief analyzes a variable node, takes its type from the symbol table
+ * @brief analyzes a variable node or a parameterless function call without parentheses, takes its type from the symbol table
  *
  * @param[in,out] expr_node variable node
- * @param[in] table symbol table
- * @return ERR_OK on success, ERR_UNDEF if the variable is not defined
+ * @param[in,out] table symbol table
+ * @return ERR_OK on success,
+ *         ERR_UNDEF if the variable or function is not defined,
+ *         ERR_ARGS if the function expects parentheses,
+ *         ERR_TYPE if return type could not be resolved,
+ *         ERR_INTERNAL if variable type is unknown
  */
-static ErrorCode analyze_variable(ExprNode* expr_node, const SymTable* table) {
+static ErrorCode analyze_variable(ExprNode* expr_node, SymTable* table) {
   Symbol* found_sym = NULL;  // pro nalezeny symbol
 
   ErrorCode error_code = symtable_lookup_var(table, expr_node->data.kind_variable.name, &found_sym);
-  if (error_code != ERR_OK) {
-    return error_code;
+  if (error_code == ERR_OK) {                        // definovana promenna
+    if (found_sym->data.var.type == TYPE_UNKNOWN) {  // typ promenne uz musi byt odvozeny
+      return ERR_INTERNAL;
+    }
+
+    expr_node->data.kind_variable.sym = found_sym;
+    expr_node->type = found_sym->data.var.type;
+    return ERR_OK;
   }
 
-  if (found_sym->data.var.type == TYPE_UNKNOWN) {  // typ promenne uz musi byt odvozeny
-    return ERR_INTERNAL;
+  // funkce definovana bez zavorek
+  if (error_code == ERR_UNDEF && symtable_lookup_func(table, expr_node->data.kind_variable.name,
+                                                      &found_sym) == ERR_OK) {  // definovana funkce
+    if (found_sym->data.func.param_lists.list_count != 0) {
+      return ERR_ARGS;  // funkce ocekavala zavorky
+    }
+    if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+      error_code = sem_resolve_func(found_sym, table);  // zavolame analyzu
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+        return ERR_TYPE;  // navratovy typ nejde odvodit
+      }
+    }
+
+    // prepiseme na KIND_CALL
+    char* func_name = expr_node->data.kind_variable.name;
+    expr_node->kind = KIND_CALL;
+    expr_node->data.kind_call.name = func_name;
+    expr_node->data.kind_call.arg_lists = NULL;
+    expr_node->data.kind_call.arg_list_count = 0;
+    expr_node->data.kind_call.sym = found_sym;
+    expr_node->type = found_sym->data.func.return_type;
+    return ERR_OK;
   }
 
-  expr_node->data.kind_variable.sym = found_sym;
-  expr_node->type = found_sym->data.var.type;
-  return ERR_OK;
+  return error_code;
 }
 
 // Main expression semantic analysis function
