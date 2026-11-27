@@ -192,13 +192,12 @@ static void codegen_gen_bool2strs(void) {
 
 // Zavolá funkci codegen_generate_expression pro všechny argumenty volané funkce zleva doprava
 static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
-  ErrorCode err;
   if (node->kind == KIND_CALL) {
     for (int i = 0; i < node->data.kind_call.arg_list_count; i++) {
       ArgList* list = &node->data.kind_call.arg_lists[i];
 
       for (int j = 0; j < list->argument_count; j++) {
-        err = codegen_generate_expression(list->arguments[j]);
+        ErrorCode err = codegen_generate_expression(list->arguments[j]);
 
         if (err != ERR_OK) {
           return err;
@@ -211,13 +210,12 @@ static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
 }
 
 static ErrorCode codegen_gen_member_arguments(ExprNode* node) {
-  ErrorCode err;
   if (node->kind == KIND_MEMBER) {
     for (int i = 0; i < node->data.kind_member.arg_list_count; i++) {
       ArgList* list = &node->data.kind_member.arg_lists[i];
 
       for (int j = 0; j < list->argument_count; j++) {
-        err = codegen_generate_expression(list->arguments[j]);
+        ErrorCode err = codegen_generate_expression(list->arguments[j]);
 
         if (err != ERR_OK) {
           return err;
@@ -819,13 +817,12 @@ ErrorCode codegen_generate_statement(StmtNode* node) {
 
 // Funkce pro generování bloků
 ErrorCode codegen_generate_block(Block* block) {
-  ErrorCode err;
   if (block == NULL) {
     return ERR_OK;
   }
 
   for (int i = 0; i < block->statement_count; i++) {
-    err = codegen_generate_statement(block->statements[i]);
+    ErrorCode err = codegen_generate_statement(block->statements[i]);
     if (err != ERR_OK) {
       return err;
     }
@@ -915,7 +912,6 @@ ErrorCode codegen_generate_function(FuncDef* func) {
 
 // Funkce pro vygenerování programu
 ErrorCode codegen_generate_program(Program* program) {
-  ErrorCode err;
   if (program == NULL) {
     fprintf(stderr, "Codegen error: invalid program\n");
     return ERR_INTERNAL;
@@ -953,7 +949,7 @@ ErrorCode codegen_generate_program(Program* program) {
 
   // Generování všech funkcí v programu
   for (int i = 0; i < program->function_count; i++) {
-    err = codegen_generate_function(program->functions[i]);
+    ErrorCode err = codegen_generate_function(program->functions[i]);
     if (err != ERR_OK) {
       return err;
     }
