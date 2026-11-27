@@ -940,23 +940,17 @@ TEST_F(VarDefinitions, ShadowingInitReadsOuterVariableBeforeInsertingInner) {
   VerifyVarExpr(read_after, outer_x->data.stmt_var_def.sym, TYPE_INT);
 }
 
-TEST_F(VarDefinitions, ShadowingParamInitReadsParamBeforeInsertingLocal) {
+TEST_F(VarDefinitions, ShadowingParamWithSelfInitInTopLevelBodyReturnsRedef) {
   AddFunc(make_minimal_main());
 
   ExprNode* read_param_p = make_var_expr("p");
   StmtNode* shadow_p =
       make_var_def(false, "p", TYPE_INT, make_binary_expr(OP_ADD, read_param_p, make_int_expr(1)));
-  ExprNode* read_local_p = make_var_expr("p");
   FuncDef* fn = make_func("inc", false, {{"p", TYPE_INT}}, TYPE_INT,
-                          make_block({shadow_p, make_expr_stmt(read_local_p)}));
+                          make_block({shadow_p, make_expr_stmt(make_var_expr("p"))}));
   AddFunc(fn);
 
-  ExpectSemanticOk();
-  ASSERT_EQ(fn->sym->data.func.local_count, 2u);
-  Symbol* param_sym = fn->sym->data.func.locals[0];
-  VerifyVarExpr(read_param_p, param_sym, TYPE_INT);
-  VerifyVarExpr(read_local_p, shadow_p->data.stmt_var_def.sym, TYPE_INT);
-  EXPECT_NE(param_sym, shadow_p->data.stmt_var_def.sym);
+  ExpectSemanticError(ERR_REDEF);
 }
 
 TEST_F(VarDefinitions, VariableNamesAreCaseSensitiveInSameBlock) {
@@ -1048,7 +1042,7 @@ TEST_F(VarDefinitions, RedefinitionInSameBlockReturnsRedef) {
   ExpectSemanticError(ERR_REDEF);
 }
 
-TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
+TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodyReturnsRedef) {
   AddFunc(make_minimal_main());
 
   StmtNode* shadow_p = make_var_def(true, "p", TYPE_STRING, make_string_expr("shadow"));
@@ -1057,20 +1051,7 @@ TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
       make_func("helper", false, {{"p", TYPE_INT}}, TYPE_UNIT, make_block({shadow_p, assign_p}));
   AddFunc(helper);
 
-  ExpectSemanticOk();
-  VerifyVarDefPostconditions(shadow_p, TYPE_STRING, true);
-
-  EXPECT_EQ(assign_p->data.stmt_assign.sym, shadow_p->data.stmt_var_def.sym);
-
-  ASSERT_NE(helper->sym, nullptr);
-  ASSERT_EQ(helper->sym->data.func.local_count, 2u);
-  Symbol* param_sym = helper->sym->data.func.locals[0];
-  ASSERT_NE(param_sym, nullptr);
-  EXPECT_TRUE(param_sym->data.var.is_param);
-  EXPECT_EQ(param_sym->data.var.type, TYPE_INT);
-  EXPECT_NE(shadow_p->data.stmt_var_def.sym, param_sym);
-  EXPECT_NE(assign_p->data.stmt_assign.sym, param_sym);
-  EXPECT_EQ(helper->sym->data.func.locals[1], shadow_p->data.stmt_var_def.sym);
+  ExpectSemanticError(ERR_REDEF);
 }
 
 TEST_F(VarDefinitions, ShadowingOuterVarInNestedBlocksSucceeds) {
