@@ -364,6 +364,96 @@ ErrorCode analyze_stmt_while(StmtNode* stmt, SymTable* table) {
   return pop_err;
 }
 
+/**
+ * @brief analyzes for statement (Control)
+ * 'for
+ *    {var_name} <- {from} {inclusive} {to}
+ *    by {step}
+ *    {*guards} => if ... if ... if ...
+ *    do
+ *      {body}'
+ * @param[in] stmt statement to be analyzed
+ * @param[in] table symbol table
+ * @return  ERR_OK if valid
+ *          ERR_TYPE if bounds arent Int, guards arent Boolean
+ *          ERR_SEM_OTHER if step is 0
+ *          ERR_INTERNAL on invalid args, symtable failure
+ */
+ErrorCode analyze_stmt_for(StmtNode* stmt, SymTable* table) {
+  if (!stmt || !table) return ERR_INTERNAL;
+  if (!stmt->data.stmt_for.var_name || !stmt->data.stmt_for.from || !stmt->data.stmt_for.to ||
+      !stmt->data.stmt_for.body) {
+    return ERR_INTERNAL;
+  }
+  // 1) bounds must be type Int
+  ErrorCode err = expression_semantic(stmt->data.stmt_for.from, table);
+  if (err != ERR_OK) return err;
+  if (stmt->data.stmt_for.from->type != TYPE_INT) return ERR_TYPE;
+
+  err = expression_semantic(stmt->data.stmt_for.to, table);
+  if (err != ERR_OK) return err;
+  if (stmt->data.stmt_for.to->type != TYPE_INT) return ERR_TYPE;
+
+  // 2) if given, step must be type Int and non-zero
+  ExprNode* step = stmt->data.stmt_for.step;
+  if (step) {
+    err = expression_semantic(step, table);
+    if (err != ERR_OK) return err;
+    if (step->type != TYPE_INT) return ERR_TYPE;
+
+    if (step->kind == KIND_INT && step->data.kind_int.value == 0) return ERR_SEM_OTHER;
+  }
+
+  // 2) push seperate scope for the control variable, insert to symtable
+  // this emulates Scala behavior by allowing shadowing with vars declared in loop's body
+  err = symtable_scope_push(table);
+  if (err != ERR_OK) return err;
+
+  Symbol* ctrl_sym = NULL;
+  err = symtable_insert_var(table, stmt->data.stmt_for.var_name, TYPE_INT, false, &ctrl_sym);
+  if (err != ERR_OK) {
+    symtable_scope_pop(table);
+    return err;
+  }
+  stmt->data.stmt_for.sym = ctrl_sym;
+
+  // 3) all guard expressions must be type Boolean
+  for (int i = 0; i < stmt->data.stmt_for.guard_count; i++) {
+    ExprNode* guard = stmt->data.stmt_for.guards[i];
+    if (!guard) {
+      symtable_scope_pop(table);
+      return ERR_INTERNAL;
+    }
+
+    err = expression_semantic(guard, table);
+    if (err != ERR_OK) {
+      symtable_scope_pop(table);
+      return err;
+    }
+    if (guard->type != TYPE_BOOLEAN) {
+      symtable_scope_pop(table);
+      return ERR_TYPE;
+    }
+  }
+
+  // 4) push new scope for body
+  err = symtable_scope_push(table);
+  if (err != ERR_OK) {
+    symtable_scope_pop(table);
+    return err;
+  }
+
+  // 5) analyze body block
+  BlockResult body_res = {0};
+  err = analyze_block(stmt->data.stmt_for.body, table, &body_res);
+  ErrorCode body_pop_err = symtable_scope_pop(table);
+  ErrorCode ctrl_pop_err = symtable_scope_pop(table);
+
+  if (err != ERR_OK) return err;
+  if (body_pop_err != ERR_OK) return err;
+  return ctrl_pop_err;
+}
+
 // TODO: static
 ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
   if (!block || block->statement_count <= 0 || !table || !block_res) return ERR_INTERNAL;
@@ -412,8 +502,7 @@ ErrorCode analyze_block(Block* block, SymTable* table, BlockResult* block_res) {
         err = analyze_stmt_while(stmt, table);
         break;
       case STMT_FOR:
-        //TODO
-        return ERR_INTERNAL;  //temporary
+        err = analyze_stmt_for(stmt, table);
         break;
       default:
         return ERR_INTERNAL;
