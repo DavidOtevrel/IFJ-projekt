@@ -405,6 +405,7 @@ ErrorCode analyze_stmt_for(StmtNode* stmt, SymTable* table) {
   }
 
   // 2) push seperate scope for the control variable, insert to symtable
+  // this emulates Scala behavior by allowing shadowing with vars declared in loop's body
   err = symtable_scope_push(table);
   if (err != ERR_OK) return err;
 
@@ -425,8 +426,14 @@ ErrorCode analyze_stmt_for(StmtNode* stmt, SymTable* table) {
     }
 
     err = expression_semantic(guard, table);
-    if (err != ERR_OK) return err;
-    if (guard->type != TYPE_BOOLEAN) return ERR_TYPE;
+    if (err != ERR_OK) {
+      symtable_scope_pop(table);
+      return err;
+    }
+    if (guard->type != TYPE_BOOLEAN) {
+      symtable_scope_pop(table);
+      return ERR_TYPE;
+    }
   }
 
   // 4) push new scope for body
