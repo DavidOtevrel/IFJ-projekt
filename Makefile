@@ -15,7 +15,7 @@ TOOLS := clang-tidy clang-format cppcheck
 
 #C++ (google tests)
 CXX	:= g++
-CXXFLAGS := -std=c++17 -Wall -Wextra
+CXXFLAGS := -std=c++17 -Wall -Wextra -DCOMPILER_BIN=\"./$(TARGET)\"
 
 LIB_OBJS  := $(filter-out $(OBJ_DIR)/main.o,$(OBJS))
 
@@ -81,7 +81,7 @@ $(TEST_BIN): $(LIB_OBJS) $(TEST_SRCS) $(HDRS)
 	$(CXX) $(CXXFLAGS) -Isrc $(TEST_SRCS) $(LIB_OBJS) $(GTEST_LIBS) -o $@
 
 # compiles and runs all tests
-test: $(TEST_BIN)
+test: $(TEST_BIN) $(TARGET)
 	./$(TEST_BIN)
 
 
@@ -94,7 +94,7 @@ $(TEST_BIN)_%: $(LIB_OBJS) $$(wildcard tests/$$*/*.cpp) $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -Isrc $(wildcard tests/$*/*.cpp) $(LIB_OBJS) $(GTEST_LIBS) -o $@
 
-test-%: $(TEST_BIN)_%
+test-%: $(TEST_BIN)_% $(TARGET)
 	./$<
 
 
