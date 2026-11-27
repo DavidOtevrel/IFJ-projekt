@@ -1374,14 +1374,15 @@ static Token scan_token(FILE *input, EOLRule rule) {
 
 /* PUBLIC INTERFACE */
 
-static Token peeked_token;  // token read ahead by peek_token(), get_token() returns it next
-static EOLRule peeked_rule = EOL_OPTIONAL;  // EOL rule the peeked token was read with
-static int has_peeked = 0;  // 1 if peeked_token holds a token that get_token() has not returned yet
+#define PEEK_MAX 2
+static Token peek_buf[PEEK_MAX];      // tokens read ahead, [0] is returned by get_token() next
+static EOLRule peek_rules[PEEK_MAX];  // EOL rule each token was read with
+static int peek_count = 0;            // number of tokens in peek_buf
 
 /**
  * @brief Reads the next token from the source file and updates the scanner state
  *
- * get_token() and peek_token() read tokens only through this function.
+ * get_token(), peek_token() and peek_next_token() read tokens only through this function.
  *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
@@ -1408,34 +1409,39 @@ static Token read_token(FILE *input, EOLRule rule) {
 }
 
 /**
- * @brief Checks that get_token() / peek_token() uses a rule compatible with the pending peek
+ * @brief Checks that a read uses a rule compatible with the pending token at position idx
+ *        of the peek queue
  *
- * The rule must match the peek, otherwise it is a caller bug (ERR_INTERNAL, 99).
- * Exception, a token peeked with EOL_EXPR:
- * - TOKEN_EOL may be read with EOL_REQUIRED,
- * - any other token may be read with any rule except EOL_REQUIRED (syntax error, exit code 2).
+ * The rule must match the one the token was read with, otherwise it is a caller bug
+ * (ERR_INTERNAL, 99). Exceptions:
+ * - a token read with EOL_EXPR: TOKEN_EOL may be read with EOL_REQUIRED, any other token may be
+ *   read with any rule except EOL_REQUIRED (syntax error, exit code 2),
+ * - a token read with EOL_BODY: TOKEN_EOL (the body is a block) may be read with EOL_REQUIRED,
+ *   any other token (one-line body) may be read with any rule except EOL_REQUIRED
+ *   (syntax error, exit code 2).
  *
+ * @param[in] idx index into the peek queue (0 or 1)
  * @param[in] rule rule of the current call
  */
-static void check_peek_rule(EOLRule rule) {
-  if (rule == peeked_rule) {
+static void check_peek_rule_at(int idx, EOLRule rule) {
+  EOLRule saved_rule = peek_rules[idx];
+  const Token *saved_tok = &peek_buf[idx];
+
+  if (rule == saved_rule) {
     return;
   }
 
-  if (peeked_rule == EOL_EXPR) {
-    if (peeked_token.type == TOKEN_EOL) {
+  if (saved_rule == EOL_EXPR || saved_rule == EOL_BODY) {
+    if (saved_tok->type == TOKEN_EOL) {
       if (rule == EOL_REQUIRED) {
-        return;
+        return;  // the line end was already returned, which is what EOL_REQUIRED wants
       }
     } else {
       if (rule == EOL_REQUIRED) {
-        syntax_error_at(peeked_token.line, "end of line expected");
+        syntax_error_at(saved_tok->line, "end of line expected");
       }
-      return;
+      return;  // other tokens pass with any other rule
     }
-  }
-  if (peeked_rule == EOL_BODY && peeked_token.type != TOKEN_EOL) {
-    return;  // one-line body: the token is not a line end, so it can be read again with EOL_EXPR
   }
 
   internal_error_msg(
@@ -1453,6 +1459,14 @@ static char *copy_string(const char *s) {
   return copy;
 }
 
+/** @brief Returns a copy of the token with its own copy of the string */
+static Token clone_token(Token t) {
+  if (t.str != NULL) {
+    t.str = copy_string(t.str);
+  }
+  return t;
+}
+
 /**
  * @brief Returns the next token from the source file
  * 
@@ -1462,15 +1476,19 @@ static char *copy_string(const char *s) {
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
  * 
  * @return next token (TOKEN_EOF at the end of the file), free it with free_token();
- *          a token alredy read by peek_token() is returened first
+ *          a token already read by peek_token() is returned first
  */
 Token get_token(FILE *input, EOLRule rule) {
-  if (has_peeked)  // the token was already read by peek_token()
+  if (peek_count > 0)  // the token was already read by peek_token()
   {
-    check_peek_rule(
-        rule);  // the line end was handled when the token was read, so the rule must be compatible
-    has_peeked = 0;
-    return peeked_token;  // the caller takes over its string
+    check_peek_rule_at(0, rule);  // the line end was handled when the token was read
+    Token t = peek_buf[0];        // the caller takes over its string
+    peek_count--;
+    if (peek_count > 0) {
+      peek_buf[0] = peek_buf[1];  // shift the queue
+      peek_rules[0] = peek_rules[1];
+    }
+    return t;
   }
   return read_token(input, rule);
 }
@@ -1488,20 +1506,43 @@ Token get_token(FILE *input, EOLRule rule) {
  * @return copy of the next token, free it with free_token()
  */
 Token peek_token(FILE *input, EOLRule rule) {
-  if (has_peeked) {
-    check_peek_rule(rule);
+  if (peek_count > 0) {
+    check_peek_rule_at(0, rule);
   } else {
-    peeked_token = read_token(input, rule);
-    peeked_rule = rule;
-    has_peeked = 1;
+    peek_buf[0] = read_token(input, rule);
+    peek_rules[0] = rule;
+    peek_count = 1;
   }
 
   // the caller frees the copy, the original stays for get_token()
-  Token copy = peeked_token;
-  if (copy.str != NULL) {
-    copy.str = copy_string(peeked_token.str);
+  return clone_token(peek_buf[0]);
+}
+
+/**
+ * @brief Returns the token after the one returned by peek_token(), without consuming anything
+ *
+ * Must be preceded by peek_token(), otherwise it is a caller bug (ERR_INTERNAL, 99).
+ * The line end after the first token is handled when this token is read, so the rule must fit
+ * the position (e.g. EOL_EXPR after an operand). The later get_token() of this token must use
+ * a compatible rule (see check_peek_rule_at()). A lexical or syntax error is reported here.
+ *
+ * @param[in] input source file opened for reading
+ * @param[in] rule how a line end is treated at the current position (see EOLRule)
+ *
+ * @return copy of the second next token, free it with free_token()
+ */
+Token peek_next_token(FILE *input, EOLRule rule) {
+  if (peek_count == 0) {
+    internal_error_msg("peek_next_token() called without a preceding peek_token()");
   }
-  return copy;
+  if (peek_count == 1) {
+    peek_buf[1] = read_token(input, rule);
+    peek_rules[1] = rule;
+    peek_count = 2;
+  } else {
+    check_peek_rule_at(1, rule);
+  }
+  return clone_token(peek_buf[1]);
 }
 
 /**
@@ -1537,8 +1578,8 @@ void scanner_reset(void) {
   newline_since_token = 0;
   last_token = TOKEN_EOF;
   interp_depth = 0;
-  if (has_peeked) {
-    free(peeked_token.str);
+  for (int i = 0; i < peek_count; i++) {
+    free_token(&peek_buf[i]);
   }
-  has_peeked = 0;
+  peek_count = 0;
 }

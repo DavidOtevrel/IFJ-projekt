@@ -765,7 +765,7 @@ TEST_F(SymTableTest, EnterFuncDeclaresAllParametersFromMultipleParamLists) {
   EXPECT_EQ(symtable_scope_pop(table), ERR_INTERNAL);
 }
 
-TEST_F(SymTableTest, ParametersCanBeShadowedInBodyAndNestedScopes) {
+TEST_F(SymTableTest, ParametersCannotBeShadowedInBodyButCanInNestedScopes) {
   Symbol* func = nullptr;
   ASSERT_EQ(symtable_insert_func(table, "shadow_test", TYPE_INT, false, &func), ERR_OK);
   // def shadow_test(a: Int)(b: Double): Int
@@ -782,30 +782,21 @@ TEST_F(SymTableTest, ParametersCanBeShadowedInBodyAndNestedScopes) {
   EXPECT_TRUE(orig_a->data.var.is_param);
   EXPECT_TRUE(orig_b->data.var.is_param);
 
-  // Body has its own scope inside the parameter scope, so shadowing a parameter in the body is valid
+  // Parameters live in the function's body scope, so shadowing them directly in the body fails
   Symbol* body_a = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "a", TYPE_STRING, true, &body_a), ERR_OK);
-  ASSERT_NE(body_a, nullptr);
-  EXPECT_NE(body_a, orig_a);
-  EXPECT_FALSE(body_a->data.var.is_param);
-  EXPECT_TRUE(body_a->data.var.is_mutable);
-  EXPECT_EQ(body_a->data.var.type, TYPE_STRING);
-  EXPECT_GT(body_a->data.var.unique_id, orig_a->data.var.unique_id);
+  Symbol* body_b = nullptr;
+  EXPECT_EQ(symtable_insert_var(table, "a", TYPE_STRING, true, &body_a), ERR_REDEF);
+  EXPECT_EQ(body_a, nullptr);
+  EXPECT_EQ(symtable_insert_var(table, "b", TYPE_BOOLEAN, false, &body_b), ERR_REDEF);
+  EXPECT_EQ(body_b, nullptr);
 
   Symbol* found = nullptr;
   ASSERT_EQ(symtable_lookup_var(table, "a", &found), ERR_OK);
-  EXPECT_EQ(found, body_a);
+  EXPECT_EQ(found, orig_a);
   ASSERT_EQ(symtable_lookup_var(table, "b", &found), ERR_OK);
   EXPECT_EQ(found, orig_b);
 
-  // Redeclaring the already-shadowed name in the same body scope must still fail with ERR_REDEF
-  Symbol* redef = nullptr;
-  EXPECT_EQ(symtable_insert_var(table, "a", TYPE_BOOLEAN, false, &redef), ERR_REDEF);
-  EXPECT_EQ(redef, nullptr);
-  ASSERT_EQ(symtable_lookup_var(table, "a", &found), ERR_OK);
-  EXPECT_EQ(found, body_a);
-
-  // Nested block scope can shadow both the body-shadowed variable and an unshadowed parameter
+  // Nested block scope can shadow parameters
   ASSERT_EQ(symtable_scope_push(table), ERR_OK);
   Symbol* nested_a = nullptr;
   Symbol* nested_b = nullptr;
@@ -813,14 +804,16 @@ TEST_F(SymTableTest, ParametersCanBeShadowedInBodyAndNestedScopes) {
   ASSERT_EQ(symtable_insert_var(table, "b", TYPE_STRING, true, &nested_b), ERR_OK);
   ASSERT_NE(nested_a, nullptr);
   ASSERT_NE(nested_b, nullptr);
-  EXPECT_NE(nested_a, body_a);
   EXPECT_NE(nested_a, orig_a);
   EXPECT_NE(nested_b, orig_b);
+  EXPECT_FALSE(nested_a->data.var.is_param);
   EXPECT_FALSE(nested_b->data.var.is_param);
   EXPECT_TRUE(nested_b->data.var.is_mutable);
   EXPECT_EQ(nested_b->data.var.type, TYPE_STRING);
+  EXPECT_GT(nested_a->data.var.unique_id, orig_a->data.var.unique_id);
 
   // Redeclaring inside the same nested scope must fail with ERR_REDEF
+  Symbol* redef = nullptr;
   EXPECT_EQ(symtable_insert_var(table, "b", TYPE_INT, false, &redef), ERR_REDEF);
   EXPECT_EQ(redef, nullptr);
 
@@ -829,27 +822,26 @@ TEST_F(SymTableTest, ParametersCanBeShadowedInBodyAndNestedScopes) {
   ASSERT_EQ(symtable_lookup_var(table, "b", &found), ERR_OK);
   EXPECT_EQ(found, nested_b);
 
-  // Popping nested scope restores body_a for "a" and the parameter orig_b for "b"
+  // Popping nested scope restores the original parameters
   ASSERT_EQ(symtable_scope_pop(table), ERR_OK);
   ASSERT_EQ(symtable_lookup_var(table, "a", &found), ERR_OK);
-  EXPECT_EQ(found, body_a);
+  EXPECT_EQ(found, orig_a);
   ASSERT_EQ(symtable_lookup_var(table, "b", &found), ERR_OK);
   EXPECT_EQ(found, orig_b);
 
-  // Leaving function unwinds both body and parameter scopes
+  // Leaving function unwinds the body scope
   symtable_leave_func(table);
   EXPECT_EQ(symtable_lookup_var(table, "a", &found), ERR_UNDEF);
   EXPECT_EQ(symtable_lookup_var(table, "b", &found), ERR_UNDEF);
   EXPECT_EQ(symtable_scope_pop(table), ERR_INTERNAL);
 
-  // Both original parameters and all shadowing variables persist in func->data.func.locals
-  ASSERT_EQ(func->data.func.local_count, 5u);
+  // Original parameters and nested shadowing variables persist in func->data.func.locals
+  ASSERT_EQ(func->data.func.local_count, 4u);
   ASSERT_NE(func->data.func.locals, nullptr);
   EXPECT_EQ(func->data.func.locals[0], orig_a);
   EXPECT_EQ(func->data.func.locals[1], orig_b);
-  EXPECT_EQ(func->data.func.locals[2], body_a);
-  EXPECT_EQ(func->data.func.locals[3], nested_a);
-  EXPECT_EQ(func->data.func.locals[4], nested_b);
+  EXPECT_EQ(func->data.func.locals[2], nested_a);
+  EXPECT_EQ(func->data.func.locals[3], nested_b);
 }
 
 TEST_F(SymTableTest, FunctionLocalsPersistAfterScopePopAndLeaveFunc) {
@@ -972,26 +964,29 @@ TEST_F(SymTableTest, NestedEnterFuncUsesGlobalParentAndRestoresCallerStateOnLeav
   ASSERT_EQ(symtable_enter_func(table, callee), ERR_OK);
   EXPECT_EQ(symtable_current_func(table), callee);
 
-  // Callee's parameter scope has global scope as parent: caller's variables/params must not be visible
+  // Callee's body scope has global scope as parent: caller's variables/params must not be visible
   Symbol* found = nullptr;
   EXPECT_EQ(symtable_lookup_var(table, "caller_param", &found), ERR_UNDEF);
   EXPECT_EQ(symtable_lookup_var(table, "caller_local", &found), ERR_UNDEF);
   EXPECT_EQ(symtable_lookup_var(table, "caller_block_var", &found), ERR_UNDEF);
 
-  ASSERT_EQ(symtable_lookup_var(table, "callee_param", &found), ERR_OK);
-  EXPECT_EQ(found->data.var.type, TYPE_DOUBLE);
+  Symbol* callee_param = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "callee_param", &callee_param), ERR_OK);
+  ASSERT_NE(callee_param, nullptr);
+  EXPECT_EQ(callee_param->data.var.type, TYPE_DOUBLE);
 
-  // Callee's body can shadow its own parameter and declare locals
+  // Shadowing callee's own parameter directly in its body scope must fail with ERR_REDEF
   Symbol* callee_shadow_param = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "callee_param", TYPE_STRING, true, &callee_shadow_param),
-            ERR_OK);
+  EXPECT_EQ(symtable_insert_var(table, "callee_param", TYPE_STRING, true, &callee_shadow_param),
+            ERR_REDEF);
+  EXPECT_EQ(callee_shadow_param, nullptr);
   ASSERT_EQ(symtable_lookup_var(table, "callee_param", &found), ERR_OK);
-  EXPECT_EQ(found, callee_shadow_param);
+  EXPECT_EQ(found, callee_param);
 
   Symbol* callee_local = nullptr;
   ASSERT_EQ(symtable_insert_var(table, "callee_local", TYPE_BOOLEAN, false, &callee_local), ERR_OK);
 
-  // Leave callee: must unwind both callee's body and param scopes and restore caller's state
+  // Leave callee: must unwind callee's body scope and restore caller's state
   symtable_leave_func(table);
   EXPECT_EQ(symtable_current_func(table), caller);
 
@@ -1325,7 +1320,7 @@ TEST_F(SymTableTest, EnterAndLeaveExtMethodDeclaresReceiverParametersAndLocals) 
   ASSERT_EQ(symtable_enter_func(table, ext_plus), ERR_OK);
   EXPECT_EQ(symtable_current_func(table), ext_plus);
 
-  // Receiver and explicit parameters must both be declared as immutable params in parameter scope
+  // Receiver and explicit parameters must both be declared as immutable params in body scope
   Symbol* recv_sym = nullptr;
   Symbol* param_sym = nullptr;
   ASSERT_EQ(symtable_lookup_var(table, "value", &recv_sym), ERR_OK);
@@ -1340,28 +1335,21 @@ TEST_F(SymTableTest, EnterAndLeaveExtMethodDeclaresReceiverParametersAndLocals) 
   EXPECT_FALSE(param_sym->data.var.is_mutable);
   EXPECT_NE(recv_sym->data.var.unique_id, param_sym->data.var.unique_id);
 
-  // Shadowing the extension receiver directly in the body scope is allowed
+  // Shadowing the extension receiver or explicit parameter directly in the body fails with ERR_REDEF
   Symbol* body_recv = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "value", TYPE_STRING, false, &body_recv), ERR_OK);
-  ASSERT_NE(body_recv, nullptr);
-  EXPECT_NE(body_recv, recv_sym);
-  EXPECT_FALSE(body_recv->data.var.is_param);
-  EXPECT_FALSE(body_recv->data.var.is_mutable);
-  EXPECT_EQ(body_recv->data.var.type, TYPE_STRING);
-  EXPECT_GT(body_recv->data.var.unique_id, recv_sym->data.var.unique_id);
+  Symbol* body_other = nullptr;
+  EXPECT_EQ(symtable_insert_var(table, "value", TYPE_STRING, false, &body_recv), ERR_REDEF);
+  EXPECT_EQ(body_recv, nullptr);
+  EXPECT_EQ(symtable_insert_var(table, "other", TYPE_STRING, false, &body_other), ERR_REDEF);
+  EXPECT_EQ(body_other, nullptr);
 
   Symbol* found = nullptr;
   ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
-  EXPECT_EQ(found, body_recv);
+  EXPECT_EQ(found, recv_sym);
+  ASSERT_EQ(symtable_lookup_var(table, "other", &found), ERR_OK);
+  EXPECT_EQ(found, param_sym);
 
-  // Redeclaring the shadowed receiver in the same body scope must still fail with ERR_REDEF
-  Symbol* redef = nullptr;
-  EXPECT_EQ(symtable_insert_var(table, "value", TYPE_DOUBLE, true, &redef), ERR_REDEF);
-  EXPECT_EQ(redef, nullptr);
-  ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
-  EXPECT_EQ(found, body_recv);
-
-  // Nested block scope can shadow both the body-shadowed receiver and the unshadowed parameter
+  // Nested block scope can still shadow both the extension receiver and the explicit parameter
   ASSERT_EQ(symtable_scope_push(table), ERR_OK);
   Symbol* nested_recv = nullptr;
   Symbol* nested_other = nullptr;
@@ -1369,33 +1357,29 @@ TEST_F(SymTableTest, EnterAndLeaveExtMethodDeclaresReceiverParametersAndLocals) 
   ASSERT_EQ(symtable_insert_var(table, "other", TYPE_DOUBLE, true, &nested_other), ERR_OK);
   ASSERT_NE(nested_recv, nullptr);
   ASSERT_NE(nested_other, nullptr);
-  EXPECT_NE(nested_recv, body_recv);
   EXPECT_NE(nested_recv, recv_sym);
   EXPECT_NE(nested_other, param_sym);
+  EXPECT_FALSE(nested_recv->data.var.is_param);
   EXPECT_FALSE(nested_other->data.var.is_param);
+
+  // Redeclaring inside the same nested scope must fail with ERR_REDEF
+  Symbol* redef = nullptr;
+  EXPECT_EQ(symtable_insert_var(table, "value", TYPE_DOUBLE, true, &redef), ERR_REDEF);
+  EXPECT_EQ(redef, nullptr);
+  EXPECT_EQ(symtable_insert_var(table, "other", TYPE_INT, true, &redef), ERR_REDEF);
+  EXPECT_EQ(redef, nullptr);
 
   ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
   EXPECT_EQ(found, nested_recv);
   ASSERT_EQ(symtable_lookup_var(table, "other", &found), ERR_OK);
   EXPECT_EQ(found, nested_other);
 
-  // Popping nested scope restores body_recv for "value" and original param_sym for "other"
+  // Popping nested scope restores original recv_sym and param_sym
   ASSERT_EQ(symtable_scope_pop(table), ERR_OK);
   ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
-  EXPECT_EQ(found, body_recv);
+  EXPECT_EQ(found, recv_sym);
   ASSERT_EQ(symtable_lookup_var(table, "other", &found), ERR_OK);
   EXPECT_EQ(found, param_sym);
-
-  // Shadowing the explicit parameter directly in the body scope is also allowed
-  Symbol* body_other = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "other", TYPE_STRING, false, &body_other), ERR_OK);
-  ASSERT_NE(body_other, nullptr);
-  EXPECT_NE(body_other, param_sym);
-  EXPECT_FALSE(body_other->data.var.is_param);
-  ASSERT_EQ(symtable_lookup_var(table, "other", &found), ERR_OK);
-  EXPECT_EQ(found, body_other);
-  EXPECT_EQ(symtable_insert_var(table, "other", TYPE_INT, true, &redef), ERR_REDEF);
-  EXPECT_EQ(redef, nullptr);
 
   symtable_leave_func(table);
   EXPECT_EQ(symtable_current_func(table), nullptr);
@@ -1421,9 +1405,14 @@ TEST_F(SymTableTest, ExtMethodLocalsPersistReceiverParamsAndBodyVarsAfterLeave) 
   Symbol* body_var = nullptr;
   ASSERT_EQ(symtable_insert_var(table, "result", TYPE_STRING, true, &body_var), ERR_OK);
 
+  // Trying to shadow receiver or param directly in the body scope must fail and not pollute locals
+  Symbol* body_shadow_recv = nullptr;
   Symbol* body_shadow_prefix = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "prefix", TYPE_DOUBLE, false, &body_shadow_prefix), ERR_OK);
-  EXPECT_NE(body_shadow_prefix, prefix_sym);
+  EXPECT_EQ(symtable_insert_var(table, "recv", TYPE_INT, false, &body_shadow_recv), ERR_REDEF);
+  EXPECT_EQ(body_shadow_recv, nullptr);
+  EXPECT_EQ(symtable_insert_var(table, "prefix", TYPE_DOUBLE, false, &body_shadow_prefix),
+            ERR_REDEF);
+  EXPECT_EQ(body_shadow_prefix, nullptr);
 
   ASSERT_EQ(symtable_scope_push(table), ERR_OK);
   Symbol* shadowed_recv = nullptr;
@@ -1432,15 +1421,14 @@ TEST_F(SymTableTest, ExtMethodLocalsPersistReceiverParamsAndBodyVarsAfterLeave) 
 
   symtable_leave_func(table);
 
-  // All 6 variables (receiver, 2 params, body var, body-shadowed param, nested shadowed recv) persist
-  ASSERT_EQ(ext->data.func.local_count, 6u);
+  // All 5 variables (receiver, 2 params, body var, nested shadowed recv) persist
+  ASSERT_EQ(ext->data.func.local_count, 5u);
   ASSERT_NE(ext->data.func.locals, nullptr);
   EXPECT_EQ(ext->data.func.locals[0], recv_sym);
   EXPECT_EQ(ext->data.func.locals[1], prefix_sym);
   EXPECT_EQ(ext->data.func.locals[2], count_sym);
   EXPECT_EQ(ext->data.func.locals[3], body_var);
-  EXPECT_EQ(ext->data.func.locals[4], body_shadow_prefix);
-  EXPECT_EQ(ext->data.func.locals[5], shadowed_recv);
+  EXPECT_EQ(ext->data.func.locals[4], shadowed_recv);
 }
 
 TEST_F(SymTableTest, NestedEnterFuncBetweenExtensionMethodsIsolatesSameNamedReceivers) {
@@ -1466,19 +1454,30 @@ TEST_F(SymTableTest, NestedEnterFuncBetweenExtensionMethodsIsolatesSameNamedRece
   EXPECT_EQ(symtable_current_func(table), ext_str);
 
   Symbol* found = nullptr;
-  ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
-  EXPECT_EQ(found->data.var.type, TYPE_STRING);
+  Symbol* callee_recv = nullptr;
+  ASSERT_EQ(symtable_lookup_var(table, "value", &callee_recv), ERR_OK);
+  ASSERT_NE(callee_recv, nullptr);
+  EXPECT_EQ(callee_recv->data.var.type, TYPE_STRING);
   ASSERT_EQ(symtable_lookup_var(table, "flag", &found), ERR_OK);
   EXPECT_EQ(symtable_lookup_var(table, "step", &found), ERR_UNDEF);
   EXPECT_EQ(symtable_lookup_var(table, "tmp", &found), ERR_UNDEF);
 
-  // Shadowing calleeExt's receiver in its body must stay isolated from callerExt
+  // Trying to shadow calleeExt's receiver directly in its body must fail with ERR_REDEF
   Symbol* callee_shadow_value = nullptr;
-  ASSERT_EQ(symtable_insert_var(table, "value", TYPE_DOUBLE, true, &callee_shadow_value), ERR_OK);
+  EXPECT_EQ(symtable_insert_var(table, "value", TYPE_DOUBLE, true, &callee_shadow_value),
+            ERR_REDEF);
+  EXPECT_EQ(callee_shadow_value, nullptr);
   ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
-  EXPECT_EQ(found, callee_shadow_value);
+  EXPECT_EQ(found, callee_recv);
 
-  // Leave calleeExt: callerExt's receiver ("value" : TYPE_INT) and nested scope must be restored
+  // Shadowing calleeExt's receiver in a nested block stays isolated from callerExt
+  ASSERT_EQ(symtable_scope_push(table), ERR_OK);
+  Symbol* callee_nested_value = nullptr;
+  ASSERT_EQ(symtable_insert_var(table, "value", TYPE_DOUBLE, true, &callee_nested_value), ERR_OK);
+  ASSERT_EQ(symtable_lookup_var(table, "value", &found), ERR_OK);
+  EXPECT_EQ(found, callee_nested_value);
+
+  // Leave calleeExt: unwinds calleeExt's scopes and restores callerExt's receiver and nested scope
   symtable_leave_func(table);
   EXPECT_EQ(symtable_current_func(table), ext_int);
 
@@ -1629,13 +1628,13 @@ TEST_F(SymTableTest, SymtableDump) {
   ASSERT_EQ(symtable_insert_func(table, "offset", TYPE_INT, false, &ret), ERR_OK);
   ASSERT_EQ(AttachParamLists(ret, {{}, {{"value", TYPE_INT}}}), ERR_OK);
 
-  // 2) Param Scope [1] (text: String) + Body Scope [2] of def reverse
+  // 2) Body Scope [1] body of def reverse + params (text: String)
   ASSERT_EQ(symtable_enter_func(table, reverse_func), ERR_OK);
   ASSERT_EQ(symtable_insert_var(table, "length", TYPE_INT, false, &ret), ERR_OK);    // val length
   ASSERT_EQ(symtable_insert_var(table, "index", TYPE_INT, true, &ret), ERR_OK);      // var index
   ASSERT_EQ(symtable_insert_var(table, "result", TYPE_STRING, true, &ret), ERR_OK);  // var result
 
-  // 3) Local Scope [3]: nested while loop in def reverse
+  // 3) Local Scope [2]: nested while loop in def reverse
   ASSERT_EQ(symtable_scope_push(table), ERR_OK);
   ASSERT_EQ(symtable_insert_var(table, "code", TYPE_INT, false, &ret), ERR_OK);  // val code
   ASSERT_EQ(symtable_insert_var(table, "character", TYPE_STRING, false, &ret),
