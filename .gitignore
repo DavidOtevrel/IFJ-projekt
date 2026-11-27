@@ -11,6 +11,9 @@ build/
 # vscode cache
 .vscode/
 
+# submission archive
+*.zip
+
 # ------------------------------------------
 # OS specific junk
 # ------------------------------------------
