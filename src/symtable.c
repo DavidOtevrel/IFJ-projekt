@@ -542,7 +542,7 @@ ErrorCode symtable_scope_push(SymTable* table) {
 
 ErrorCode symtable_scope_pop(SymTable* table) {
   if (!table || !table->current_table || table->current_table == table->global_table ||
-      table->current_table->prev->saved_scope != NULL) {
+      table->current_table->saved_scope != NULL) {
     return ERR_INTERNAL;
   }
 
@@ -593,15 +593,15 @@ ErrorCode symtable_func_take_params(Symbol* func_symbol, ParamLists* src_lists) 
 ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
   if (!table || !func_symbol || func_symbol->kind != SYM_FUNC) return ERR_INTERNAL;
 
-  // create the function's parameter scope
-  ScopeTable* param_scope = scopetable_create();
-  if (!param_scope) return ERR_INTERNAL;
-  param_scope->prev = table->global_table;
+  // create the function's body scope
+  ScopeTable* body_scope = scopetable_create();
+  if (!body_scope) return ERR_INTERNAL;
+  body_scope->prev = table->global_table;
   // save pre-enter table state into it
-  param_scope->saved_scope = table->current_table;
-  param_scope->saved_func = table->current_function;
+  body_scope->saved_scope = table->current_table;
+  body_scope->saved_func = table->current_function;
 
-  table->current_table = param_scope;
+  table->current_table = body_scope;
   table->current_function = func_symbol;
   table->count++;
 
@@ -634,12 +634,6 @@ ErrorCode symtable_enter_func(SymTable* table, Symbol* func_symbol) {
     }
   }
 
-  // push another scope for the body (allows variable shadowing of params and ext receiver: exact Scala behavior)
-  ErrorCode err = symtable_scope_push(table);
-  if (err != ERR_OK) {
-    symtable_leave_func(table);
-    return err;
-  }
   return ERR_OK;
 }
 
@@ -656,11 +650,11 @@ void symtable_leave_func(SymTable* table) {
 
   // restore table state to what it was before entering function
   if (table->current_table != table->global_table) {
-    ScopeTable* param_scope = table->current_table;
-    table->current_table = param_scope->saved_scope;
-    table->current_function = param_scope->saved_func;
+    ScopeTable* body_scope = table->current_table;
+    table->current_table = body_scope->saved_scope;
+    table->current_function = body_scope->saved_func;
     table->count--;
-    scopetable_destroy(param_scope);
+    scopetable_destroy(body_scope);
   }
 }
 
@@ -894,8 +888,6 @@ static void scopetable_dump(const ScopeTable* table, int depth, bool is_current)
   if (table->prev == NULL) {
     kind_tag = "GLOBAL";
   } else if (table->saved_scope != NULL) {
-    kind_tag = "PARAM";
-  } else if (table->prev->saved_scope != NULL) {
     kind_tag = "BODY";
   } else {
     kind_tag = "LOCAL";
