@@ -533,28 +533,92 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
   else if (node->kind == KIND_MEMBER) {
     MemberVariant variant = node->data.kind_member.variant;
     Symbol* sym = node->data.kind_member.sym;
-    if (variant != MEMBER_EXTENSION) {
-      fprintf(stderr, "Codegen error: unsupported member variant\n");
-      return ERR_INTERNAL;
-    }
-
-    if (sym == NULL || sym->kind != SYM_FUNC || sym->data.func.label == NULL) {
-      fprintf(stderr, "Codegen error: invalid extension method symbol\n");
-      return ERR_INTERNAL;
-    }
 
     err = codegen_generate_expression(node->data.kind_member.receiver);
     if (err != ERR_OK) {
       return err;
     }
 
-    err = codegen_gen_member_arguments(node);
-    if (err != ERR_OK) {
-      return err;
-    }
+    switch (variant) {
+      case MEMBER_TOSTRING: {
+        const ExprNode* arg = node->data.kind_member.receiver;
 
-    const char* label = sym->data.func.label;
-    codegen_gen_call(label);
+        if (arg->type == TYPE_INT) {
+          codegen_gen_int2strs();
+        } else if (arg->type == TYPE_DOUBLE) {
+          codegen_gen_float2strs();
+        } else if (arg->type == TYPE_BOOLEAN) {
+          codegen_gen_bool2strs();
+        } else if (arg->type == TYPE_STRING) {
+          // String už je řetězec, nemusí se převádět
+        } else if (arg->type == TYPE_UNIT) {
+          codegen_gen_pops("GF@discard");
+          codegen_gen_string("()");
+        } else {
+          fprintf(stderr, "Codegen error: unsupported argument type for toStr\n");
+          return ERR_INTERNAL;
+        }
+
+        break;
+      }
+
+      case MEMBER_TOINT:
+        codegen_gen_float2ints();
+        break;
+
+      case MEMBER_FLOOR: {
+        int id = ++label_counter;
+        codegen_gen_pops("GF@builtin_tmp");
+        codegen_gen_pushs("GF@builtin_tmp");
+
+        codegen_gen_float2ints();
+        codegen_gen_int2floats();
+
+        codegen_gen_pops("GF@builtin_result");
+        codegen_gen_pushs("GF@builtin_result");
+        codegen_gen_pushs("GF@builtin_tmp");
+        codegen_gen_gts();
+        codegen_gen_pushs("bool@false");
+        codegen_gen_jumpifeqs("floor_end", id);
+
+        codegen_gen_pushs("GF@builtin_result");
+        codegen_gen_pushs("float@0x1p+0");
+        codegen_gen_subs();
+
+        codegen_gen_pops("GF@builtin_result");
+
+        codegen_gen_label("floor_end", id);
+        codegen_gen_pushs("GF@builtin_result");
+        break;
+      }
+
+      case MEMBER_LENGTH:
+        codegen_gen_pops("GF@builtin_tmp");
+        codegen_gen_strlen("GF@builtin_tmp", "GF@builtin_tmp");
+        codegen_gen_pushs("GF@builtin_tmp");
+        break;
+
+      case MEMBER_EXTENSION: {
+        if (sym == NULL || sym->kind != SYM_FUNC || sym->data.func.label == NULL) {
+          fprintf(stderr, "Codegen error: invalid extension method symbol\n");
+          return ERR_INTERNAL;
+        }
+
+        err = codegen_gen_member_arguments(node);
+        if (err != ERR_OK) {
+          return err;
+        }
+
+        const char* label = sym->data.func.label;
+        codegen_gen_call(label);
+
+        break;
+      }
+
+      default:
+        fprintf(stderr, "Codegen error: unsupported member variant\n");
+        return ERR_INTERNAL;
+    }
   }
 
   else if (node->kind == KIND_INTERP_STRING) {
