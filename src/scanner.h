@@ -120,7 +120,7 @@ typedef enum {
  *
  * Exits with code 1 on a lexical error and with code 2 on a syntax error
  * (e.g. a line end where the rule forbids it). CRLF is read as LF.
- * After peek_token() the rule must match the peek (see peek_token()).
+ * After peek_token() / peek_next_token() the rule must match the peek (see peek_token()).
  *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated at the current position (see EOLRule)
@@ -134,8 +134,9 @@ Token get_token(FILE *input, EOLRule rule);
  *
  * The following get_token() returns the same token (so does another peek_token()).
  * It must use the same rule as the peek, because the line end is handled when the token is read;
- * a different rule ends with exit code 99. Exception: a token peeked with EOL_EXPR may be read
- * with another rule unless it is TOKEN_EOL (then only EOL_REQUIRED or EOL_EXPR are allowed).
+ * a different rule ends with exit code 99. Exception: a token peeked with EOL_EXPR or EOL_BODY
+ * may be read with another rule unless it is TOKEN_EOL (then only EOL_REQUIRED, or the same rule,
+ * is allowed); a token that is not TOKEN_EOL read with EOL_REQUIRED is a syntax error (code 2).
  * A lexical or syntax error is reported here, as the token is read by this call.
  *
  * @param[in] input source file opened for reading
@@ -153,6 +154,7 @@ Token peek_token(FILE *input, EOLRule rule);
  * operand (e.g. an identifier): a line end is then returned as TOKEN_EOL. The following
  * get_token() calls must use rules compatible with the ones the tokens were peeked with
  * (see peek_token()). A lexical or syntax error is reported here.
+ * At most two tokens can be read ahead.
  *
  * @param[in] input source file opened for reading
  * @param[in] rule how a line end is treated after the first peeked token
