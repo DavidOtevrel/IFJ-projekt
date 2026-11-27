@@ -426,6 +426,82 @@ static ErrorCode analyze_if(ExprNode* expr_node, SymTable* table) {
 }
 
 /**
+ * @brief analyzes a member access node
+ *
+ * @param[in,out] expr_node member expression node
+ * @param[in,out] table symbol table
+ * @return ERR_OK on success,
+ *         ERR_UNDEF if member does not exist,
+ *         ERR_ARGS if parentheses are provided for a value member,
+ *         ERR_TYPE on unsupported receiver type,
+ *         or error code from receiver analysis
+ */
+static ErrorCode analyze_member(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code = expression_semantic(expr_node->data.kind_member.receiver, table);
+  if (error_code != ERR_OK) {  // zanalyzuje prijemce
+    return error_code;
+  }
+
+  if (strcmp(expr_node->data.kind_member.name, "toString") == 0) {  // pokud se retezce rovnaji
+    if (expr_node->data.kind_member.arg_list_count != 0) {          // bez zavorek
+      return ERR_ARGS;
+    }
+    if (expr_node->data.kind_member.receiver->type == TYPE_INT ||
+        expr_node->data.kind_member.receiver->type == TYPE_DOUBLE ||
+        expr_node->data.kind_member.receiver->type == TYPE_STRING ||
+        expr_node->data.kind_member.receiver->type == TYPE_UNIT ||
+        expr_node->data.kind_member.receiver->type == TYPE_BOOLEAN) {
+      expr_node->data.kind_member.variant = MEMBER_TOSTRING;
+      expr_node->data.kind_member.sym = NULL;
+      expr_node->type = TYPE_STRING;
+      return ERR_OK;
+    }
+    return ERR_TYPE;
+  }
+
+  if (strcmp(expr_node->data.kind_member.name, "toInt") == 0) {
+    if (expr_node->data.kind_member.arg_list_count != 0) {
+      return ERR_ARGS;
+    }
+    if (expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
+      expr_node->data.kind_member.variant = MEMBER_TOINT;
+      expr_node->data.kind_member.sym = NULL;
+      expr_node->type = TYPE_INT;
+      return ERR_OK;
+    }
+    return ERR_TYPE;
+  }
+
+  if (strcmp(expr_node->data.kind_member.name, "floor") == 0) {
+    if (expr_node->data.kind_member.arg_list_count != 0) {
+      return ERR_ARGS;
+    }
+    if (expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
+      expr_node->data.kind_member.variant = MEMBER_FLOOR;
+      expr_node->data.kind_member.sym = NULL;
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+    return ERR_TYPE;
+  }
+
+  if (strcmp(expr_node->data.kind_member.name, "length") == 0) {
+    if (expr_node->data.kind_member.arg_list_count != 0) {
+      return ERR_ARGS;
+    }
+    if (expr_node->data.kind_member.receiver->type == TYPE_STRING) {
+      expr_node->data.kind_member.variant = MEMBER_LENGTH;
+      expr_node->data.kind_member.sym = NULL;
+      expr_node->type = TYPE_INT;
+      return ERR_OK;
+    }
+    return ERR_TYPE;
+  }
+
+  return ERR_UNDEF;
+}
+
+/**
  * @brief analyzes an interpolated string node
  *
  * @param[in,out] expr_node interpolated string node
@@ -480,6 +556,9 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   }
   if (expr_node->kind == KIND_IF) {
     return analyze_if(expr_node, table);
+  }
+  if (expr_node->kind == KIND_MEMBER) {
+    return analyze_member(expr_node, table);
   }
   if (expr_node->kind == KIND_INTERP_STRING) {
     return analyze_interp_string(expr_node, table);
