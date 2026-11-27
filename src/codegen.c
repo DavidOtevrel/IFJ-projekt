@@ -364,26 +364,19 @@ void codegen_generate_expression(ExprNode* node) {
       exit(ERR_INTERNAL);
     }
 
-    char string_ifjcode26[strlen(string_ifj26) * 4 + 1];  // +1 kvůli \0
-    int idx = 0;
+    printf("PUSHS string@");
 
-    for (size_t i = 0; i < strlen(string_ifj26); i++) {
+    for (size_t i = 0; string_ifj26[i] != '\0'; i++) {
       unsigned char c = (unsigned char)string_ifj26[i];
 
+      // Generování escape sekvence pro znaky s ASCII kódem 000–032, 035 a 092 ve tvaru \xyz, kde xyz je dekadické číslo v rozmezí 000–255
       if (c <= 32 || c == 35 || c == 92) {
-        string_ifjcode26[idx] = '\\';
-        string_ifjcode26[idx + 1] = '0';
-        string_ifjcode26[idx + 2] = '0' + (c - (c % 10)) / 10;
-        string_ifjcode26[idx + 3] = '0' + (c % 10);
-        idx += 4;
+        printf("\\%03u", (unsigned int)c);
       } else {
-        string_ifjcode26[idx] = c;
-        idx++;
+        putchar(c);
       }
     }
-    string_ifjcode26[idx] = '\0';
-
-    codegen_gen_string(string_ifjcode26);
+      putchar('\n');
   }
 
   else if (node->kind == KIND_BOOL) {
