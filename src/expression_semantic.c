@@ -390,6 +390,10 @@ static ErrorCode analyze_if(ExprNode* expr_node, SymTable* table) {
     return error_code;
   }
 
+  if (expr_node->data.kind_if.else_expr == NULL) {  // musi mit vetev else
+    return ERR_SYNTAX;
+  }
+
   error_code =
       expression_semantic(expr_node->data.kind_if.else_expr, table);  // zanalyzuje else vetev
   if (error_code != ERR_OK) {
