@@ -426,15 +426,16 @@ static ErrorCode analyze_if(ExprNode* expr_node, SymTable* table) {
 }
 
 /**
- * @brief analyzes a member access node
+ * @brief analyzes a member access or extension method call node
  *
  * @param[in,out] expr_node member expression node
  * @param[in,out] table symbol table
  * @return ERR_OK on success,
- *         ERR_UNDEF if member does not exist,
- *         ERR_ARGS if parentheses are provided for a value member,
- *         ERR_TYPE on unsupported receiver type,
- *         or error code from receiver analysis
+ *         ERR_UNDEF if member or extension method does not exist,
+ *         ERR_ARGS on invalid argument list count, argument count or argument type,
+ *         ERR_TYPE if return type could not be resolved,
+ *         ERR_INTERNAL on allocation failure,
+ *         or error code from receiver or argument analysis
  */
 static ErrorCode analyze_member(ExprNode* expr_node, SymTable* table) {
   ErrorCode error_code = expression_semantic(expr_node->data.kind_member.receiver, table);
@@ -442,63 +443,116 @@ static ErrorCode analyze_member(ExprNode* expr_node, SymTable* table) {
     return error_code;
   }
 
+  // VALMEM
   if (strcmp(expr_node->data.kind_member.name, "toString") == 0) {  // pokud se retezce rovnaji
-    if (expr_node->data.kind_member.arg_list_count != 0) {          // bez zavorek
-      return ERR_ARGS;
-    }
-    if (expr_node->data.kind_member.receiver->type == TYPE_INT ||
-        expr_node->data.kind_member.receiver->type == TYPE_DOUBLE ||
-        expr_node->data.kind_member.receiver->type == TYPE_STRING ||
-        expr_node->data.kind_member.receiver->type == TYPE_UNIT ||
-        expr_node->data.kind_member.receiver->type == TYPE_BOOLEAN) {
+    if (expr_node->data.kind_member.arg_list_count == 0 &&
+        (expr_node->data.kind_member.receiver->type == TYPE_INT ||
+         expr_node->data.kind_member.receiver->type == TYPE_DOUBLE ||
+         expr_node->data.kind_member.receiver->type == TYPE_STRING ||
+         expr_node->data.kind_member.receiver->type == TYPE_UNIT ||
+         expr_node->data.kind_member.receiver->type == TYPE_BOOLEAN)) {
       expr_node->data.kind_member.variant = MEMBER_TOSTRING;
       expr_node->data.kind_member.sym = NULL;
       expr_node->type = TYPE_STRING;
       return ERR_OK;
     }
-    return ERR_TYPE;
   }
 
   if (strcmp(expr_node->data.kind_member.name, "toInt") == 0) {
-    if (expr_node->data.kind_member.arg_list_count != 0) {
-      return ERR_ARGS;
-    }
-    if (expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
+    if (expr_node->data.kind_member.arg_list_count == 0 &&
+        expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
       expr_node->data.kind_member.variant = MEMBER_TOINT;
       expr_node->data.kind_member.sym = NULL;
       expr_node->type = TYPE_INT;
       return ERR_OK;
     }
-    return ERR_TYPE;
   }
 
   if (strcmp(expr_node->data.kind_member.name, "floor") == 0) {
-    if (expr_node->data.kind_member.arg_list_count != 0) {
-      return ERR_ARGS;
-    }
-    if (expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
+    if (expr_node->data.kind_member.arg_list_count == 0 &&
+        expr_node->data.kind_member.receiver->type == TYPE_DOUBLE) {
       expr_node->data.kind_member.variant = MEMBER_FLOOR;
       expr_node->data.kind_member.sym = NULL;
       expr_node->type = TYPE_DOUBLE;
       return ERR_OK;
     }
-    return ERR_TYPE;
   }
 
   if (strcmp(expr_node->data.kind_member.name, "length") == 0) {
-    if (expr_node->data.kind_member.arg_list_count != 0) {
-      return ERR_ARGS;
-    }
-    if (expr_node->data.kind_member.receiver->type == TYPE_STRING) {
+    if (expr_node->data.kind_member.arg_list_count == 0 &&
+        expr_node->data.kind_member.receiver->type == TYPE_STRING) {
       expr_node->data.kind_member.variant = MEMBER_LENGTH;
       expr_node->data.kind_member.sym = NULL;
       expr_node->type = TYPE_INT;
       return ERR_OK;
     }
-    return ERR_TYPE;
   }
 
-  return ERR_UNDEF;
+  // EXTKW
+  Symbol* found_sym = NULL;  // pro nalezeny symbol
+  error_code = symtable_find_ext(table, expr_node->data.kind_member.receiver->type,
+                                 expr_node->data.kind_member.name, &found_sym);
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  // kontrola poctu "()" - seznamu argumentu
+  if (expr_node->data.kind_member.arg_list_count !=
+      (int)found_sym->data.func.param_lists.list_count) {
+    return ERR_ARGS;
+  }
+
+  // kazde "()" - seznam argumentu porovname se seznamem parametru
+  for (int i = 0; i < expr_node->data.kind_member.arg_list_count; i++) {
+    // kontrola poctu argumentu
+    if (expr_node->data.kind_member.arg_lists[i].argument_count !=
+        (int)found_sym->data.func.param_lists.lists[i].param_count) {
+      return ERR_ARGS;
+    }
+
+    // analyza a typova kontrola kazdeho argumentu
+    for (int j = 0; j < expr_node->data.kind_member.arg_lists[i].argument_count; j++) {
+      error_code =
+          expression_semantic(expr_node->data.kind_member.arg_lists[i].arguments[j], table);
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+
+      // parametr TYPE_ANY nebo shoda typu
+      if (found_sym->data.func.param_lists.lists[i].params[j].type == TYPE_ANY ||
+          expr_node->data.kind_member.arg_lists[i].arguments[j]->type ==
+              found_sym->data.func.param_lists.lists[i].params[j].type) {
+        continue;  // preskocime
+      }
+
+      // konverze int to double pri predani argumentu
+      if (expr_node->data.kind_member.arg_lists[i].arguments[j]->type == TYPE_INT &&
+          found_sym->data.func.param_lists.lists[i].params[j].type == TYPE_DOUBLE) {
+        error_code = int_to_double(&expr_node->data.kind_member.arg_lists[i].arguments[j]);
+        if (error_code != ERR_OK) {
+          return error_code;
+        }
+        continue;  // preskocime
+      }
+
+      return ERR_ARGS;
+    }
+  }
+
+  if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+    error_code = sem_resolve_func(found_sym, table);  // zavolame analyzu
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+      return ERR_TYPE;  // navratovy typ nejde odvodit
+    }
+  }
+
+  expr_node->data.kind_member.variant = MEMBER_EXTENSION;
+  expr_node->data.kind_member.sym = found_sym;
+  expr_node->type = found_sym->data.func.return_type;
+  return ERR_OK;
 }
 
 /**
