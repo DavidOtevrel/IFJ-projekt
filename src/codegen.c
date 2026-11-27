@@ -25,7 +25,7 @@ static void codegen_generate_builtin(ExprNode* node);
 
 // Deklarace globálních proměnných pro konkatenaci řetězců
 // Funkce musí být zavolaná jednou na začátku programu (aby byly proměnné dostupné při každém použití CONCAT)
-void codegen_init_concat_vars(void) {
+static void codegen_init_concat_vars(void) {
   codegen_gen_defvar("GF@concat_left");
   codegen_gen_defvar("GF@concat_right");
   codegen_gen_defvar("GF@concat_result");
@@ -33,7 +33,7 @@ void codegen_init_concat_vars(void) {
 
 // Deklarace pomocné proměnné do které se pomocí POP uloží hodnota výrazu, kterou už dále nepotřebujeme používat
 // Funkce musí být zavolaná jednou na začátku programu
-void codegen_init_discarded_expr_value(void) { codegen_gen_defvar("GF@discard"); }
+static void codegen_init_discarded_expr_value(void) { codegen_gen_defvar("GF@discard"); }
 
 // Deklarace globální pomocné proměnné pro built-in funkce
 // Funkce musí být zavolaná jednou na začátku programu
