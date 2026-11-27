@@ -27,6 +27,4 @@ typedef enum ErrorCode {
   ERR_INTERNAL = 99   /**< interní chyba neovlivněna vstupem */
 } ErrorCode;
 
-// TODO funkce pro vypsání chyby
-// TODO funkce pro exit při chybě
 #endif
