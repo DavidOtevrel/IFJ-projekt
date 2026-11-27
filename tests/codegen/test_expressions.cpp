@@ -299,20 +299,20 @@ TEST(CodegenExpressions, BooleanInterpolation) {
 }
 
 TEST(CodegenExpressionsDeathTest, InvalidNodes) {
-  EXPECT_EXIT(codegen_generate_expression(nullptr), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(nullptr));
   ExprNode n{};
   n.kind = KIND_MEMBER; // Not implemented by the current code generator.
-  EXPECT_EXIT(codegen_generate_expression(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&n));
   n.kind = KIND_VARIABLE;
   n.data.kind_variable.sym = nullptr;
-  EXPECT_EXIT(codegen_generate_expression(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&n));
   n.kind = KIND_CALL;
   n.data.kind_call.sym = nullptr;
-  EXPECT_EXIT(codegen_generate_expression(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&n));
   Symbol sym{};
   sym.kind = SYM_VAR;
   n.data.kind_call.sym = &sym;
-  EXPECT_EXIT(codegen_generate_expression(&n), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&n));
 }
 
 TEST(CodegenExpressionsDeathTest, InvalidOperatorsAndTypes) {
@@ -322,10 +322,10 @@ TEST(CodegenExpressionsDeathTest, InvalidOperatorsAndTypes) {
   auto bad_negation = unary(OP_NEG, TYPE_STRING, a);
   auto bad_addition = binary(OP_ADD, TYPE_UNIT, a, b);
   auto bad_division = binary(OP_DIV, TYPE_STRING, a, b);
-  EXPECT_EXIT(codegen_generate_expression(&bad_unary), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
-  EXPECT_EXIT(codegen_generate_expression(&bad_binary), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
-  EXPECT_EXIT(codegen_generate_expression(&bad_negation), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
-  EXPECT_EXIT(codegen_generate_expression(&bad_addition), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
-  EXPECT_EXIT(codegen_generate_expression(&bad_division), testing::ExitedWithCode(ERR_INTERNAL), "Codegen error:");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&bad_unary));
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&bad_binary));
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&bad_negation));
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&bad_addition));
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_expression(&bad_division));
 }
 } // namespace

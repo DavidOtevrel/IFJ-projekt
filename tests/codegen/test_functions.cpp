@@ -205,15 +205,12 @@ TEST(CodegenFunctions, ReturnTypeUpdatedBetweenFunctions) {
 }
 
 TEST(CodegenFunctionsDeathTest, InvalidFunctionSymbols) {
-  EXPECT_EXIT(codegen_generate_function(nullptr),
-              testing::ExitedWithCode(ERR_INTERNAL), "Codegen error: invalid function symbol");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_function(nullptr));
   FuncDef func{};
-  EXPECT_EXIT(codegen_generate_function(&func),
-              testing::ExitedWithCode(ERR_INTERNAL), "Codegen error: invalid function symbol");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_function(&func));
   char name[] = "x";
   auto sym = variable(name, 1);
   func.sym = &sym;
-  EXPECT_EXIT(codegen_generate_function(&func),
-              testing::ExitedWithCode(ERR_INTERNAL), "Codegen error: invalid function symbol");
+  EXPECT_EQ(ERR_INTERNAL, codegen_generate_function(&func));
 }
 }  // namespace
