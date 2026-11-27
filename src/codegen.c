@@ -1,3 +1,14 @@
+/**
+ * IFJ26
+ * @file codegen.c
+ * @brief Generates IFJcode26 instructions from the analysed abstract syntax tree.
+ * @author Jana Vacková (xvackoj00)
+ */
+
+/* Comments generated with ChatGPT (GPT-6.2).
+ * Prompt: "Podíváš se prosím na můj kód, ve kterém mám teď jen pár českých komentářů a předěláš je / přidáš komentáře  v angličtině stylem Javadoc jak je popsáno v README? Neměň můj kód, pouze doplň komentáře."
+ */
+
 #include "codegen.h"
 
 #include <stdio.h>
@@ -9,34 +20,44 @@
 #include "symtable.h"
 #include "types.h"
 
-// Funkce pro generování výrazů
 enum {
   INT_OPERAND_SIZE =
-      25,  // 1 (záporné znaménko) + 19 (maximální počet číslic pro 64bitové záporné long long) + 4 (prefix int@) + 1 (ukončovací znak \0) = 25
+      25,  // Buffer for int@, sign, up to 19 digits and the terminating null byte.
   DOUBLE_OPERAND_SIZE =
-      64  // 6 (prefix float@) + 1 (záporné znaménko) + 2 (0x) + 1 (číslice před tečkou) + 1 (desetinná tečka) + 13 (hexadec. č. za tečkou) + 1 (p) + 1 (znaménko exponentu) + 4 (číslice exponentu) + 1 (\0) = 31 (+ rezerva = 64)
+      64  // Buffer for a hexadecimal floating-point operand, including prefix and spare capacity.
 };
 
+/** @brief Counter used to generate unique control-flow labels. */
 static int label_counter = 0;
+/** @brief Return type of the function currently being generated. */
 static DataType current_return_type = TYPE_UNKNOWN;
 
 static void codegen_gen_defvar(const char* var);
 static ErrorCode codegen_generate_builtin(ExprNode* node);
 
-// Deklarace globálních proměnných pro konkatenaci řetězců
-// Funkce musí být zavolaná jednou na začátku programu (aby byly proměnné dostupné při každém použití CONCAT)
+/**
+ * @brief Emits declarations for string concatenation temporaries.
+ *
+ * Call once at the beginning of the generated program.
+ */
 static void codegen_init_concat_vars(void) {
   codegen_gen_defvar("GF@concat_left");
   codegen_gen_defvar("GF@concat_right");
   codegen_gen_defvar("GF@concat_result");
 }
 
-// Deklarace pomocné proměnné do které se pomocí POP uloží hodnota výrazu, kterou už dále nepotřebujeme používat
-// Funkce musí být zavolaná jednou na začátku programu
+/**
+ * @brief Emits a declaration for the discarded expression value.
+ *
+ * Call once at the beginning of the generated program.
+ */
 static void codegen_init_discarded_expr_value(void) { codegen_gen_defvar("GF@discard"); }
 
-// Deklarace globální pomocné proměnné pro built-in funkce
-// Funkce musí být zavolaná jednou na začátku programu
+/**
+ * @brief Emits declarations for built-in operation temporaries.
+ *
+ * Call once at the beginning of the generated program.
+ */
 void codegen_init_builtin_vars(void) {
   codegen_gen_defvar("GF@builtin_tmp");
   codegen_gen_defvar("GF@builtin_string");
@@ -47,55 +68,107 @@ void codegen_init_builtin_vars(void) {
   codegen_gen_defvar("GF@builtin_result");
 }
 
+/**
+ * @brief Emits a stack push instruction.
+ * @param[in] symb IFJcode26 operand.
+ */
 static void codegen_gen_pushs(
     const char*
-        symb) {  // static = fci mohou volat pouze funkce ze stejného .c souboru (fce nepotřebuje být v h. souboru)
+        symb) {
   printf("PUSHS %s\n", symb);
 }
 
+/**
+ * @brief Emits a stack pop instruction.
+ * @param[in] var Destination variable operand.
+ */
 static void codegen_gen_pops(const char* var) { printf("POPS %s\n", var); }
 
+/**
+ * @brief Emits code that adds the top two stack operands.
+ */
 static void codegen_gen_adds(void) { printf("ADDS\n"); }
 
+/**
+ * @brief Emits code that subtracts the top operand from the preceding operand.
+ */
 static void codegen_gen_subs(void) { printf("SUBS\n"); }
 
+/**
+ * @brief Emits code that multiplies the top two stack operands.
+ */
 static void codegen_gen_muls(void) { printf("MULS\n"); }
 
+/**
+ * @brief Emits code that performs integer division on the top two stack operands.
+ */
 static void codegen_gen_idivs(void) { printf("IDIVS\n"); }
 
+/**
+ * @brief Emits code that performs floating-point division on the top two stack operands.
+ */
 static void codegen_gen_divs(void) { printf("DIVS\n"); }
 
+/**
+ * @brief Emits code that compares the preceding stack operand with the top operand for less-than.
+ */
 static void codegen_gen_lts(void) { printf("LTS\n"); }
 
+/**
+ * @brief Emits code that compares the preceding stack operand with the top operand for greater-than.
+ */
 static void codegen_gen_gts(void) { printf("GTS\n"); }
 
+/**
+ * @brief Emits code that compares the top two stack operands for equality.
+ */
 static void codegen_gen_eqs(void) { printf("EQS\n"); }
 
+/**
+ * @brief Emits code that negates the Boolean value on top of the stack.
+ */
 static void codegen_gen_nots(void) { printf("NOTS\n"); }
 
+/**
+ * @brief Emits code that converts the top integer operand to a floating-point value.
+ */
 static void codegen_gen_int2floats(void) { printf("INT2FLOATS\n"); }
 
+/**
+ * @brief Emits code that converts the top floating-point operand to an integer.
+ */
 static void codegen_gen_float2ints(void) { printf("FLOAT2INTS\n"); }
 
-// Funkce vrátí jméno proměnné
+/**
+ * @brief Allocates a unique local-frame variable operand.
+ * @param[in] name Source variable name.
+ * @param[in] id Unique variable identifier.
+ * @return Allocated operand string, or NULL on failure. The caller must free it.
+ */
 static char* codegen_get_var_name(const char* name, int id) {
-  int length = snprintf(NULL, 0, "LF@%s$%d", name, id);  // Vypočítá délku výsledného řetězce
+  int length = snprintf(NULL, 0, "LF@%s$%d", name, id);  // Calculate the required string length.
   if (length < 0) {
     fprintf(stderr, "Codegen error: failed to calculate variable name length\n");
     return NULL;
   }
 
-  char* var = malloc((size_t)length + 1);  // +1 kvůli \0
+  char* var = malloc((size_t)length + 1);  // Include space for the terminating null byte.
   if (var == NULL) {
     fprintf(stderr, "Codegen error: failed to allocate memory for variable name\n");
     return NULL;
   }
 
   snprintf(var, (size_t)length + 1, "LF@%s$%d", name,
-           id);  // Zapíše výsledný řetězec do alokované paměti
+           id);  // Write the formatted name into the allocated buffer.
   return var;
 }
 
+/**
+ * @brief Emits a push of a local variable value.
+ * @param[in] name Source variable name.
+ * @param[in] id Unique variable identifier.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 static ErrorCode codegen_gen_variable(const char* name, int id) {
   char* var = codegen_get_var_name(name, id);
 
@@ -108,74 +181,180 @@ static ErrorCode codegen_gen_variable(const char* name, int id) {
   return ERR_OK;
 }
 
+/**
+ * @brief Emits a push of a string operand.
+ * @param[in] string String content already suitable for IFJcode26.
+ */
 static void codegen_gen_string(const char* string) { printf("PUSHS string@%s\n", string); }
 
+/**
+ * @brief Emits a push of a Boolean literal.
+ * @param[in] value Boolean value to push.
+ */
 static void codegen_gen_bool(bool value) { printf("PUSHS bool@%s\n", value ? "true" : "false"); }
 
+/**
+ * @brief Emits a conditional jump comparing two stack operands.
+ * @param[in] label Base label name.
+ * @param[in] label_counter Unique label suffix.
+ */
 static void codegen_gen_jumpifeqs(const char* label, int label_counter) {
   printf("JUMPIFEQS %s_%d\n", label, label_counter);
 }
 
+/**
+ * @brief Emits an unconditional jump.
+ * @param[in] label Base label name.
+ * @param[in] label_counter Unique label suffix.
+ */
 static void codegen_gen_jump(const char* label, int label_counter) {
   printf("JUMP %s_%d\n", label, label_counter);
 }
 
+/**
+ * @brief Emits a uniquely suffixed label.
+ * @param[in] label Base label name.
+ * @param[in] label_counter Unique label suffix.
+ */
 static void codegen_gen_label(const char* label, int label_counter) {
   printf("LABEL %s_%d\n", label, label_counter);
 }
 
+/**
+ * @brief Emits a string concatenation instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] symb1 Left string operand.
+ * @param[in] symb2 Right string operand.
+ */
 static void codegen_gen_concat(const char* var, const char* symb1, const char* symb2) {
   printf("CONCAT %s %s %s\n", var, symb1, symb2);
 }
 
+/**
+ * @brief Emits a variable declaration.
+ * @param[in] var Destination variable operand.
+ */
 static void codegen_gen_defvar(const char* var) { printf("DEFVAR %s\n", var); }
 
+/**
+ * @brief Emits a function call.
+ * @param[in] label Function label.
+ */
 static void codegen_gen_call(const char* label) { printf("CALL %s\n", label); }
 
+/**
+ * @brief Emits a return instruction.
+ */
 static void codegen_gen_return(void) { printf("RETURN\n"); }
 
+/**
+ * @brief Emits an instruction to create a temporary frame.
+ */
 static void codegen_gen_createframe(void) { printf("CREATEFRAME\n"); }
 
+/**
+ * @brief Emits an instruction to activate the temporary frame.
+ */
 static void codegen_gen_pushframe(void) { printf("PUSHFRAME\n"); }
 
+/**
+ * @brief Emits an instruction to restore the preceding local frame.
+ */
 static void codegen_gen_popframe(void) { printf("POPFRAME\n"); }
 
+/**
+ * @brief Emits code that converts the top integer operand to a string.
+ */
 static void codegen_gen_int2strs(void) { printf("INT2STRS\n"); }
 
+/**
+ * @brief Emits code that converts the top floating-point operand to a string.
+ */
 static void codegen_gen_float2strs(void) { printf("FLOAT2STRS\n"); }
 
+/**
+ * @brief Emits a function entry label.
+ * @param[in] name Function label.
+ */
 static void codegen_gen_function_label(const char* name) { printf("LABEL %s\n", name); }
 
+/**
+ * @brief Emits a program termination instruction.
+ * @param[in] symb Target program exit code.
+ */
 static void codegen_gen_exit(int symb) { printf("EXIT int@%d\n", symb); }
 
+/**
+ * @brief Emits code that converts the top integer operand to a character string.
+ */
 static void codegen_gen_int2chars(void) { printf("INT2CHARS\n"); }
 
+/**
+ * @brief Emits a string length instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] symb IFJcode26 operand.
+ */
 static void codegen_gen_strlen(const char* var, const char* symb) {
   printf("STRLEN %s %s\n", var, symb);
 }
 
+/**
+ * @brief Emits an output instruction.
+ * @param[in] symb IFJcode26 operand.
+ */
 static void codegen_gen_write(const char* symb) { printf("WRITE %s\n", symb); }
 
+/**
+ * @brief Emits an input instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] type Requested IFJcode26 input type.
+ */
 static void codegen_gen_read(const char* var, const char* type) {
   printf("READ %s %s\n", var, type);
 }
 
+/**
+ * @brief Emits a character-to-integer instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] string String operand.
+ * @param[in] index Character index operand.
+ */
 static void codegen_gen_stri2int(const char* var, const char* string, const char* index) {
   printf("STRI2INT %s %s %s\n", var, string, index);
 }
 
+/**
+ * @brief Emits an operand assignment.
+ * @param[in] var Destination variable operand.
+ * @param[in] symb IFJcode26 operand.
+ */
 static void codegen_gen_move(const char* var, const char* symb) {
   printf("MOVE %s %s\n", var, symb);
 }
 
+/**
+ * @brief Emits a character extraction instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] string String operand.
+ * @param[in] index Character index operand.
+ */
 static void codegen_gen_getchar(const char* var, const char* string, const char* index) {
   printf("GETCHAR %s %s %s\n", var, string, index);
 }
 
+/**
+ * @brief Emits a non-stack addition instruction.
+ * @param[in] var Destination variable operand.
+ * @param[in] symb1 Left operand.
+ * @param[in] symb2 Right operand.
+ */
 static void codegen_gen_add(const char* var, const char* symb1, const char* symb2) {
   printf("ADD %s %s %s\n", var, symb1, symb2);
 }
 
+/**
+ * @brief Emits code that converts the top Boolean operand to the string true or false.
+ */
 static void codegen_gen_bool2strs(void) {
   int id = ++label_counter;
   codegen_gen_bool(true);
@@ -190,7 +369,11 @@ static void codegen_gen_bool2strs(void) {
   codegen_gen_label("end", id);
 }
 
-// Zavolá funkci codegen_generate_expression pro všechny argumenty volané funkce zleva doprava
+/**
+ * @brief Generates function arguments from left to right across all argument lists.
+ * @param[in] node Function call expression.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
   if (node->kind == KIND_CALL) {
     for (int i = 0; i < node->data.kind_call.arg_list_count; i++) {
@@ -209,6 +392,11 @@ static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
   return ERR_OK;
 }
 
+/**
+ * @brief Generates explicit member arguments from left to right.
+ * @param[in] node Member expression; the receiver is generated separately.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 static ErrorCode codegen_gen_member_arguments(ExprNode* node) {
   if (node->kind == KIND_MEMBER) {
     for (int i = 0; i < node->data.kind_member.arg_list_count; i++) {
@@ -228,7 +416,11 @@ static ErrorCode codegen_gen_member_arguments(ExprNode* node) {
 }
 
 
-// Funkce pro generování výrazů
+/**
+ * @brief Generates IFJcode26 for an expression and leaves its result on the stack.
+ * @param[in] node Semantically analysed expression node.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 ErrorCode codegen_generate_expression(ExprNode* node) {
   ErrorCode err;
   if (node == NULL) {
@@ -270,6 +462,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
   else if (node->kind == KIND_BINARY) {
     Operator op = node->data.kind_binary.op;
 
+    // Short-circuit evaluation skips the right operand when the result is known.
     if (op == OP_AND) {
       int id = ++label_counter;
 
@@ -294,6 +487,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
       return ERR_OK;
     }
 
+    // Skip the right operand when the left operand is true.
     if (op == OP_OR) {
       int id = ++label_counter;
 
@@ -430,7 +624,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
     for (size_t i = 0; string_ifj26[i] != '\0'; i++) {
       unsigned char c = (unsigned char)string_ifj26[i];
 
-      // Generování escape sekvence pro znaky s ASCII kódem 000–032, 035 a 092 ve tvaru \xyz, kde xyz je dekadické číslo v rozmezí 000–255
+      // Escape bytes 0–32, 35 and 92 using three decimal digits.
       if (c <= 32 || c == 35 || c == 92) {
         printf("\\%03u", (unsigned int)c);
       } else {
@@ -449,7 +643,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
   }
 
   else if (node->kind == KIND_INT) {
-    // např. int@5
+    // Example: int@5
 
     long long value = node->data.kind_int.value;
     char operand[INT_OPERAND_SIZE];
@@ -459,7 +653,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
   }
 
   else if (node->kind == KIND_DOUBLE) {
-    // např.  float@0x1.2666666666666p+0
+    // Example: float@0x1.2666666666666p+0
 
     double value = node->data.kind_double.value;
     char operand[DOUBLE_OPERAND_SIZE];
@@ -548,7 +742,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
         } else if (arg->type == TYPE_BOOLEAN) {
           codegen_gen_bool2strs();
         } else if (arg->type == TYPE_STRING) {
-          // String už je řetězec, nemusí se převádět
+          // A String already has the required type.
         } else if (arg->type == TYPE_UNIT) {
           codegen_gen_pops("GF@discard");
           codegen_gen_string("()");
@@ -564,6 +758,8 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
         codegen_gen_float2ints();
         break;
 
+      // Truncate toward zero, then subtract one if the truncated value is greater.
+      // This conversion requires the value to fit in the target integer range.
       case MEMBER_FLOOR: {
         int id = ++label_counter;
         codegen_gen_pops("GF@builtin_tmp");
@@ -641,7 +837,7 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
       } else if (parts[i]->type == TYPE_BOOLEAN) {
         codegen_gen_bool2strs();
       } else if (parts[i]->type == TYPE_STRING) {
-        // String už je řetězec, nemusí se převádět
+        // A String already has the required type.
       } else if (parts[i]->type == TYPE_UNIT) {
         codegen_gen_pops("GF@discard");
         codegen_gen_string("()");
@@ -674,7 +870,11 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
   return ERR_OK;
 }
 
-// Funkce pro generování příkazů
+/**
+ * @brief Generates IFJcode26 for a statement.
+ * @param[in] node Semantically analysed statement node.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 ErrorCode codegen_generate_statement(StmtNode* node) {
   ErrorCode err;
   if (node == NULL) {
@@ -682,7 +882,7 @@ ErrorCode codegen_generate_statement(StmtNode* node) {
     return ERR_INTERNAL;
   }
 
-  if (node->kind == STMT_VAR_DEF) {  // Uloží výraz do nové proměnné
+  if (node->kind == STMT_VAR_DEF) {  // Store the initializer in the new variable.
     const Symbol* sym = node->data.stmt_var_def.sym;
 
     if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
@@ -705,7 +905,7 @@ ErrorCode codegen_generate_statement(StmtNode* node) {
     free(var);
   }
 
-  else if (node->kind == STMT_ASSIGN) {  // Uloží výraz do existující proměnné
+  else if (node->kind == STMT_ASSIGN) {  // Store the value in an existing variable.
     const Symbol* sym = node->data.stmt_assign.sym;
 
     if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
@@ -730,7 +930,7 @@ ErrorCode codegen_generate_statement(StmtNode* node) {
   }
 
   else if (node->kind ==
-           STMT_EXPR) {  // Vyhodnotí výraz, jehož hodnotu nepotřebujeme uložit (výsledek se zahodí)
+           STMT_EXPR) {  // Evaluate the expression and discard its result.
     ExprNode* expr = node->data.stmt_expr.expr;
 
     err = codegen_generate_expression(expr);
@@ -815,7 +1015,11 @@ ErrorCode codegen_generate_statement(StmtNode* node) {
   return ERR_OK;
 }
 
-// Funkce pro generování bloků
+/**
+ * @brief Generates statements in a block in source order.
+ * @param[in] block Block to generate, or NULL for an absent block.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 ErrorCode codegen_generate_block(Block* block) {
   if (block == NULL) {
     return ERR_OK;
@@ -831,7 +1035,11 @@ ErrorCode codegen_generate_block(Block* block) {
   return ERR_OK;
 }
 
-// Funkce pro generování funkcí
+/**
+ * @brief Generates a function label, frame, parameters, body and return.
+ * @param[in] func Semantically analysed function definition.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 ErrorCode codegen_generate_function(FuncDef* func) {
   ErrorCode err;
   if (func == NULL || func->sym == NULL || func->sym->kind != SYM_FUNC) {
@@ -842,14 +1050,14 @@ ErrorCode codegen_generate_function(FuncDef* func) {
   FuncData func_data = func->sym->data.func;
   const char* label = func_data.label;
 
-  // Generování návěští funkce
+  // Emit the function label.
   codegen_gen_function_label(label);
 
-  // Generování rámce funkce
+  // Create and activate the function frame.
   codegen_gen_createframe();
   codegen_gen_pushframe();
 
-  // Deklarace lokálních proměnných
+  // Declare all local variables.
   for (size_t i = 0; i < func_data.local_count; i++) {
     Symbol* local = func_data.locals[i];
     const char* name = local->name;
@@ -863,7 +1071,7 @@ ErrorCode codegen_generate_function(FuncDef* func) {
     free(var);
   }
 
-  // Parametry funkce (POPS parametrů v opačném pořadí)
+  // Pop parameters in reverse order.
   for (size_t i = func_data.local_count; i > 0; i--) {
     Symbol* local = func_data.locals[i - 1];
 
@@ -880,14 +1088,14 @@ ErrorCode codegen_generate_function(FuncDef* func) {
     }
   }
 
-  // Generování těla funkce
+  // Generate the function body.
   current_return_type = func_data.return_type;
   for (int i = 0; i < func->body->statement_count; i++) {
     StmtNode* stmt = func->body->statements[i];
     if (i == func->body->statement_count - 1 && stmt->kind == STMT_EXPR &&
         current_return_type !=
-            TYPE_UNIT) {  // Je to poslední příkaz && je to výraz && není Unit (vrací hodnotu)
-      // Implicitní návrat z funkce
+            TYPE_UNIT) {  // The final expression of a non-Unit function supplies its result.
+      // Implicit function return.
       err = codegen_generate_expression(stmt->data.stmt_expr.expr);
       if (err != ERR_OK) {
         return err;
@@ -904,28 +1112,32 @@ ErrorCode codegen_generate_function(FuncDef* func) {
     codegen_gen_pushs("nil@nil");
   }
 
-  // Obnovení rámce a návrat z funkce
+  // Restore the caller frame and return.
   codegen_gen_popframe();
   codegen_gen_return();
   return ERR_OK;
 }
 
-// Funkce pro vygenerování programu
+/**
+ * @brief Generates the complete IFJcode26 program to standard output.
+ * @param[in] program Semantically analysed program.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 ErrorCode codegen_generate_program(Program* program) {
   if (program == NULL) {
     fprintf(stderr, "Codegen error: invalid program\n");
     return ERR_INTERNAL;
   }
 
-  // Hlavička IFJcode26
+  // Emit the IFJcode26 header.
   printf(".IFJcode26\n");
 
-  // Deklarace globálních proměnných
+  // Declare global temporary variables.
   codegen_init_concat_vars();
   codegen_init_discarded_expr_value();
   codegen_init_builtin_vars();
 
-  // Vyhledávání a volání funkce main
+  // Find and call the main function.
   bool main_found = false;
   for (int i = 0; i < program->function_count; i++) {
     if (program->functions[i]->is_main) {
@@ -943,11 +1155,11 @@ ErrorCode codegen_generate_program(Program* program) {
     return ERR_INTERNAL;
   }
 
-  // Návrat z main
+  // Discard the main result and terminate execution.
   codegen_gen_pops("GF@discard");
   codegen_gen_exit(0);
 
-  // Generování všech funkcí v programu
+  // Emit all function definitions.
   for (int i = 0; i < program->function_count; i++) {
     ErrorCode err = codegen_generate_function(program->functions[i]);
     if (err != ERR_OK) {
@@ -958,7 +1170,11 @@ ErrorCode codegen_generate_program(Program* program) {
   return ERR_OK;
 }
 
-// Funkce generuje vestavěné funkce
+/**
+ * @brief Emits the implementation of a built-in call with arguments already on the stack.
+ * @param[in] node Semantically analysed built-in call expression.
+ * @return ERR_OK on success, or an error code on failure.
+ */
 static ErrorCode codegen_generate_builtin(ExprNode* node) {
   BuiltinId builtin = node->data.kind_call.sym->data.func.builtin;
 
@@ -987,19 +1203,19 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
       int id = ++label_counter;
       codegen_gen_read("GF@builtin_tmp", "int");
 
-      // Ošetření chybné hodnoty nil
+      // Check for an invalid nil input.
       codegen_gen_pushs("GF@builtin_tmp");
       codegen_gen_pushs("nil@nil");
       codegen_gen_jumpifeqs("readint_invalid", id);
 
-      // Ošetření hodnoty mimo rozsah (< -2147483648) (IFJ26 používá 32bitový int - rozsah -2147483648 až 2147483647)
+      // Check the lower bound of the signed 32-bit IFJ26 Int range.
       codegen_gen_pushs("GF@builtin_tmp");
       codegen_gen_pushs("int@-2147483648");
       codegen_gen_lts();
       codegen_gen_pushs("bool@true");
       codegen_gen_jumpifeqs("readint_invalid", id);
 
-      // Ošetření hodnoty mimo rozsah (> 2147483647)
+      // Check the upper bound of the signed 32-bit IFJ26 Int range.
       codegen_gen_pushs("GF@builtin_tmp");
       codegen_gen_pushs("int@2147483647");
       codegen_gen_gts();
@@ -1009,7 +1225,7 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
       codegen_gen_pushs("GF@builtin_tmp");
       codegen_gen_jump("end", id);
 
-      // Neplatný vstup
+      // Use zero for invalid input.
       codegen_gen_label("readint_invalid", id);
       codegen_gen_pushs("int@0");
 
@@ -1049,7 +1265,7 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
       } else if (arg->type == TYPE_BOOLEAN) {
         codegen_gen_bool2strs();
       } else if (arg->type == TYPE_STRING) {
-        // String už je řetězec, nemusí se převádět
+        // A String already has the required type.
       } else if (arg->type == TYPE_UNIT) {
         codegen_gen_pops("GF@discard");
         codegen_gen_string("()");
@@ -1114,7 +1330,7 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
       codegen_gen_pushs("bool@true");
       codegen_gen_jumpifeqs("substr_invalid", id);
 
-      // Hledání podřetězce
+      // Build the substring one character at a time.
       codegen_gen_move("GF@builtin_result", "string@");
 
       codegen_gen_label("substr_loop", id);
@@ -1130,7 +1346,7 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
 
       codegen_gen_jump("substr_loop", id);
 
-      // Nevalidní subStr
+      // Terminate on invalid substring bounds.
       codegen_gen_label("substr_invalid", id);
       codegen_gen_exit(40);
 
@@ -1145,34 +1361,34 @@ static ErrorCode codegen_generate_builtin(ExprNode* node) {
       codegen_gen_pops("GF@builtin_index");
       codegen_gen_pops("GF@builtin_string");
 
-      // Zjištění délky řetězce
+      // Determine the string length.
       codegen_gen_strlen("GF@builtin_length", "GF@builtin_string");
 
-      // Ošetření prázdného řetězce
+      // Reject an empty string.
       codegen_gen_pushs("GF@builtin_length");
       codegen_gen_pushs("int@0");
       codegen_gen_jumpifeqs("ord_invalid", id);
 
-      // Ošetření řetězce mimo rozsah (index < 0)
+      // Reject a negative index.
       codegen_gen_pushs("GF@builtin_index");
       codegen_gen_pushs("int@0");
       codegen_gen_lts();
       codegen_gen_pushs("bool@true");
       codegen_gen_jumpifeqs("ord_invalid", id);
 
-      // Ošetření řetězce mimo rozsah (index >= délka řetězce)
+      // Reject an index at or beyond the string length.
       codegen_gen_pushs("GF@builtin_index");
       codegen_gen_pushs("GF@builtin_length");
       codegen_gen_lts();
       codegen_gen_pushs("bool@false");
       codegen_gen_jumpifeqs("ord_invalid", id);
 
-      // Vrátí ASCII kód znaku na indexu
+      // Push the character code at the requested index.
       codegen_gen_stri2int("GF@builtin_tmp", "GF@builtin_string", "GF@builtin_index");
       codegen_gen_pushs("GF@builtin_tmp");
       codegen_gen_jump("ord_end", id);
 
-      // Nevalidní ord
+      // Return -1 for an invalid ord argument.
       codegen_gen_label("ord_invalid", id);
       codegen_gen_pushs("int@-1");
 
