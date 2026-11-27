@@ -210,6 +210,26 @@ static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
   return ERR_OK;
 }
 
+static ErrorCode codegen_gen_member_arguments(ExprNode* node) {
+  ErrorCode err;
+  if (node->kind == KIND_MEMBER) {
+    for (int i = 0; i < node->data.kind_member.arg_list_count; i++) {
+      ArgList* list = &node->data.kind_member.arg_lists[i];
+
+      for (int j = 0; j < list->argument_count; j++) {
+        err = codegen_generate_expression(list->arguments[j]);
+
+        if (err != ERR_OK) {
+          return err;
+        }
+      }
+    }
+  }
+
+  return ERR_OK;
+}
+
+
 // Funkce pro generování výrazů
 ErrorCode codegen_generate_expression(ExprNode* node) {
   ErrorCode err;
@@ -508,6 +528,33 @@ ErrorCode codegen_generate_expression(ExprNode* node) {
         return err;
       }
     }
+  }
+
+  else if (node->kind == KIND_MEMBER) {
+    MemberVariant variant = node->data.kind_member.variant;
+    Symbol* sym = node->data.kind_member.sym;
+    if (variant != MEMBER_EXTENSION) {
+      fprintf(stderr, "Codegen error: unsupported member variant\n");
+      return ERR_INTERNAL;
+    }
+
+    if (sym == NULL || sym->kind != SYM_FUNC || sym->data.func.label == NULL) {
+      fprintf(stderr, "Codegen error: invalid extension method symbol\n");
+      return ERR_INTERNAL;
+    }
+
+    err = codegen_generate_expression(node->data.kind_member.receiver);
+    if (err != ERR_OK) {
+      return err;
+    }
+
+    err = codegen_gen_member_arguments(node);
+    if (err != ERR_OK) {
+      return err;
+    }
+
+    const char* label = sym->data.func.label;
+    codegen_gen_call(label);
   }
 
   else if (node->kind == KIND_INTERP_STRING) {
