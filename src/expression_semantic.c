@@ -8,6 +8,7 @@
 #include "expression_semantic.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "ast.h"
 #include "error.h"
@@ -363,6 +364,68 @@ static ErrorCode analyze_call(ExprNode* expr_node, SymTable* table) {
 }
 
 /**
+ * @brief analyzes an if expression node
+ *
+ * @param[in,out] expr_node if expression node
+ * @param[in,out] table symbol table
+ * @return ERR_OK on success,
+ *         ERR_TYPE on non-boolean condition or incompatible branch types,
+ *         ERR_INTERNAL on alloc failure
+ *         or error code from condition or branch expression analysis
+ */
+static ErrorCode analyze_if(ExprNode* expr_node, SymTable* table) {
+  ErrorCode error_code =
+      expression_semantic(expr_node->data.kind_if.condition, table);  // zanalyzuje podminku
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  if (expr_node->data.kind_if.condition->type != TYPE_BOOLEAN) {
+    return ERR_TYPE;
+  }
+
+  error_code =
+      expression_semantic(expr_node->data.kind_if.then_expr, table);  // zanalyzuje then vetev
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  error_code =
+      expression_semantic(expr_node->data.kind_if.else_expr, table);  // zanalyzuje else vetev
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  // stejny typ v obou vetvich
+  if (expr_node->data.kind_if.then_expr->type == expr_node->data.kind_if.else_expr->type) {
+    expr_node->type = expr_node->data.kind_if.then_expr->type;  // prenese se
+    return ERR_OK;
+  }
+
+  // konverze int to double ve vetvich
+  if (expr_node->data.kind_if.then_expr->type == TYPE_INT &&
+      expr_node->data.kind_if.else_expr->type == TYPE_DOUBLE) {
+    error_code = int_to_double(&expr_node->data.kind_if.then_expr);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->type = TYPE_DOUBLE;
+    return ERR_OK;
+  }
+  if (expr_node->data.kind_if.then_expr->type == TYPE_DOUBLE &&
+      expr_node->data.kind_if.else_expr->type == TYPE_INT) {
+    error_code = int_to_double(&expr_node->data.kind_if.else_expr);
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    expr_node->type = TYPE_DOUBLE;
+    return ERR_OK;
+  }
+
+  return ERR_TYPE;
+}
+
+/**
  * @brief analyzes an interpolated string node
  *
  * @param[in,out] expr_node interpolated string node
@@ -414,6 +477,9 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   }
   if (expr_node->kind == KIND_CALL) {
     return analyze_call(expr_node, table);
+  }
+  if (expr_node->kind == KIND_IF) {
+    return analyze_if(expr_node, table);
   }
   if (expr_node->kind == KIND_INTERP_STRING) {
     return analyze_interp_string(expr_node, table);
