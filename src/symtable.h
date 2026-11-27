@@ -205,7 +205,7 @@ ErrorCode symtable_scope_pop(SymTable* table);
 /**
  * @brief begins analysis of a function body
  *
- * saves the current scope and function, creates param scope with global as its parent, declares the parameters and creates body scope
+ * saves the current scope and function, creates the body scope with global as its parent, inserts parameters and ext receiver as locals
  *
  * @param[in,out] table pointer to symtable
  * @param[in] func_symbol symbol of function being stepped into (SYM_FUNC)
