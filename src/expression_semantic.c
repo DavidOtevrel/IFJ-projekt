@@ -274,6 +274,85 @@ static ErrorCode analyze_variable(ExprNode* expr_node, SymTable* table) {
   return error_code;
 }
 
+/**
+ * @brief analyzes a function call node, takes its type from the symbol table
+ *
+ * @param[in,out] expr_node call node
+ * @param[in,out] table symbol table
+ * @return ERR_OK on success,
+ *         ERR_UNDEF if the function is not defined,
+ *         ERR_ARGS on invalid argument list count, argument count or argument type,
+ *         ERR_TYPE if return type could not be resolved,
+ *         ERR_INTERNAL on allocation failure
+ */
+static ErrorCode analyze_call(ExprNode* expr_node, SymTable* table) {
+  Symbol* found_sym = NULL;  // pro nalezeny symbol
+
+  ErrorCode error_code = symtable_lookup_func(table, expr_node->data.kind_call.name, &found_sym);
+  if (error_code != ERR_OK) {
+    return error_code;
+  }
+
+  // kontrola poctu "()" - seznamu argumentu
+  if (expr_node->data.kind_call.arg_list_count !=
+      (int)found_sym->data.func.param_lists.list_count) {
+    return ERR_ARGS;
+  }
+
+  // kazde "()" - seznam argumentu porovname se seznamem parametru
+  for (int i = 0; i < expr_node->data.kind_call.arg_list_count; i++) {
+    // kontrola poctu argumentu
+    if (expr_node->data.kind_call.arg_lists[i].argument_count !=
+        (int)found_sym->data.func.param_lists.lists[i].param_count) {
+      return ERR_ARGS;
+    }
+
+    // analyza a typova kontrola kazdeho argumentu
+    for (int j = 0; j < expr_node->data.kind_call.arg_lists[i].argument_count; j++) {
+      error_code = expression_semantic(expr_node->data.kind_call.arg_lists[i].arguments[j], table);
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+
+      // parametr TYPE_ANY nebo shoda typu
+      if (found_sym->data.func.param_lists.lists[i].params[j].type == TYPE_ANY ||
+          expr_node->data.kind_call.arg_lists[i].arguments[j]->type ==
+              found_sym->data.func.param_lists.lists[i].params[j].type) {
+        continue;  // preskocime
+      }
+
+      // konverze int to double pri predani argumentu
+      if (expr_node->data.kind_call.arg_lists[i].arguments[j]->type == TYPE_INT &&
+          found_sym->data.func.param_lists.lists[i].params[j].type == TYPE_DOUBLE) {
+        ExprNode* new_node = NULL;  // pro novy uzel
+        error_code = ast_expr_create_int_to_double(
+            expr_node->data.kind_call.arg_lists[i].arguments[j], &new_node);
+        if (error_code != ERR_OK) {
+          return error_code;
+        }
+        expr_node->data.kind_call.arg_lists[i].arguments[j] = new_node;
+        continue;  // preskocime
+      }
+
+      return ERR_ARGS;
+    }
+  }
+
+  if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+    error_code = sem_resolve_func(found_sym, table);  // zavolame analyzu
+    if (error_code != ERR_OK) {
+      return error_code;
+    }
+    if (found_sym->data.func.return_type == TYPE_UNKNOWN) {
+      return ERR_TYPE;  // navratovy typ nejde odvodit
+    }
+  }
+
+  expr_node->data.kind_call.sym = found_sym;
+  expr_node->type = found_sym->data.func.return_type;
+  return ERR_OK;
+}
+
 // Main expression semantic analysis function
 
 ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
@@ -295,6 +374,9 @@ ErrorCode expression_semantic(ExprNode* expr_node, SymTable* table) {
   }
   if (expr_node->kind == KIND_VARIABLE) {
     return analyze_variable(expr_node, table);
+  }
+  if (expr_node->kind == KIND_CALL) {
+    return analyze_call(expr_node, table);
   }
 
   return ERR_INTERNAL;
