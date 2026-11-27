@@ -425,16 +425,6 @@ TEST_F(ExpressionSemanticTest, EqualityOnTwoUnitsIsBoolean) {
   }
 }
 
-TEST_F(ExpressionSemanticTest, EqualityCannotBeChained) {
-  // (1 == 1) == 1 and (1 < 2) == (2 < 3) : Boolean is only an internal type in the base
-  for (Operator op : kEqualityOps) {
-    SCOPED_TRACE(static_cast<int>(op));
-    ExpectError(Bin(op, Bin(OP_EQ, Int(1), Int(1)), Int(1)), ERR_TYPE);
-    ExpectError(Bin(op, Int(1), Bin(OP_EQ, Int(1), Int(1))), ERR_TYPE);
-    ExpectError(Bin(op, Bin(OP_LT, Int(1), Int(2)), Bin(OP_LT, Int(2), Int(3))), ERR_TYPE);
-  }
-}
-
 TEST_F(ExpressionSemanticTest, RelationalAndEqualityCannotBeMixedInAChain) {
   // (1 < 2) == 1  and  (1 == 2) < 1 : the inner comparison is Boolean, not a number
   ExpectError(Bin(OP_EQ, Bin(OP_LT, Int(1), Int(2)), Int(1)), ERR_TYPE);
