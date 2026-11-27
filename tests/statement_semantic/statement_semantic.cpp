@@ -2316,9 +2316,9 @@ TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsRejectIncompatible
   } bad_cases[] = {
       {OP_LT, TYPE_INT, TYPE_STRING},      {OP_LE, TYPE_STRING, TYPE_DOUBLE},
       {OP_GT, TYPE_UNIT, TYPE_UNIT},       {OP_GE, TYPE_BOOLEAN, TYPE_INT},
-      {OP_EQ, TYPE_INT, TYPE_STRING},      {OP_NE, TYPE_STRING, TYPE_UNIT},
-      {OP_EQ, TYPE_DOUBLE, TYPE_UNIT},     {OP_EQ, TYPE_BOOLEAN, TYPE_BOOLEAN},
-      {OP_NE, TYPE_BOOLEAN, TYPE_BOOLEAN},
+      {OP_LT, TYPE_BOOLEAN, TYPE_BOOLEAN}, {OP_EQ, TYPE_INT, TYPE_STRING},
+      {OP_NE, TYPE_STRING, TYPE_UNIT},     {OP_EQ, TYPE_DOUBLE, TYPE_UNIT},
+      {OP_EQ, TYPE_BOOLEAN, TYPE_INT},
   };
 
   for (const auto& c : bad_cases) {
@@ -2334,6 +2334,27 @@ TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsRejectIncompatible
     SymTable* out = nullptr;
     EXPECT_EQ(statement_semantic(prog, &out), ERR_TYPE);
     EXPECT_EQ(out, nullptr);
+    if (out != nullptr) symtable_destroy(out);
+    ast_program_destroy(prog);
+  }
+}
+
+TEST_F(ExpressionsInStatements, EqualityOperatorsAcceptBooleans) {
+  for (auto op : {OP_EQ, OP_NE}) {
+    Program* prog = nullptr;
+    ASSERT_EQ(ast_program_create(&prog), ERR_OK);
+    ExprNode* cond =
+        make_binary_expr(op, make_typed_expr(TYPE_BOOLEAN), make_typed_expr(TYPE_BOOLEAN));
+    StmtNode* if_stmt = make_if(cond, make_block({make_expr_stmt(make_unit_expr())}),
+                                make_block({make_expr_stmt(make_unit_expr())}));
+    ASSERT_EQ(
+        ast_program_add_func(prog, make_func("main", true, {}, TYPE_UNIT, make_block({if_stmt}))),
+        ERR_OK);
+
+    SymTable* out = nullptr;
+    EXPECT_EQ(statement_semantic(prog, &out), ERR_OK);
+    EXPECT_NE(out, nullptr);
+    EXPECT_EQ(cond->type, TYPE_BOOLEAN);
     if (out != nullptr) symtable_destroy(out);
     ast_program_destroy(prog);
   }

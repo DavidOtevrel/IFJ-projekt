@@ -176,11 +176,21 @@ TEST(CodegenBuiltins, Chr) {
     EXPECT_EQ("PUSHS int@" + std::to_string(value) + "\nINT2CHARS\n", generate(BI_CHR, TYPE_STRING, {&a}));
   }
 }
-TEST(CodegenBuiltinsDeathTest, UnsupportedToStrType) {
-  auto a = boolean(true);
-  EXPECT_EXIT((void)generate(BI_TOSTR, TYPE_STRING, {&a}), testing::ExitedWithCode(ERR_INTERNAL), "unsupported argument type for toStr");
+// AI-generated (ChatGPT, GPT-6.2).
+// Prompt: "Do codegenu jsem přidala podporu rozšíření BOOLTHEN. Napiš prosím místo UnsupportedToStrType a UnsupportedBuiltin nové testy do souboru test_builtins.cpp, které budou testovat chování toStr a readBoolean."
+TEST(CodegenBuiltins, ToStrBoolean) {
+  for (bool value : {true, false}) {
+    auto a = boolean(value);
+    const std::string prefix = value ? "PUSHS bool@true\n" : "PUSHS bool@false\n";
+    expect_pattern(generate(BI_TOSTR, TYPE_STRING, {&a}),
+      prefix +
+      "PUSHS bool@true\nJUMPIFEQS true_value_([0-9]+)\n"
+      "PUSHS string@false\nJUMP end_\\1\n"
+      "LABEL true_value_\\1\nPUSHS string@true\nLABEL end_\\1\n");
+  }
 }
-TEST(CodegenBuiltinsDeathTest, UnsupportedBuiltin) {
-  EXPECT_EXIT((void)generate(BI_READBOOLEAN, TYPE_BOOLEAN), testing::ExitedWithCode(ERR_INTERNAL), "unsupported built-in function");
+TEST(CodegenBuiltins, ReadBoolean) {
+  EXPECT_EQ("READ GF@builtin_tmp bool\nPUSHS GF@builtin_tmp\n",
+    generate(BI_READBOOLEAN, TYPE_BOOLEAN));
 }
 }  // namespace
