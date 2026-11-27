@@ -17,32 +17,20 @@
 // Int to double conversion function
 
 /**
- * @brief converts int operands of a binary node to double
+ * @brief converts an int expression node to double
  *
- * @param[in,out] expr_node binary expression node
+ * @param[in,out] expr_node pointer to the node to convert
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */
-static ErrorCode int_to_double(ExprNode* expr_node) {
-  if (expr_node->data.kind_binary.left_operand->type == TYPE_INT) {
+static ErrorCode int_to_double(ExprNode** expr_node) {
+  if ((*expr_node)->type == TYPE_INT) {
     ExprNode* new_node = NULL;  // pro novy uzel
-    ErrorCode error_code =
-        ast_expr_create_int_to_double(expr_node->data.kind_binary.left_operand, &new_node);
+    ErrorCode error_code = ast_expr_create_int_to_double(*expr_node, &new_node);
     if (error_code != ERR_OK) {
       return error_code;
     }
-    expr_node->data.kind_binary.left_operand = new_node;  // nahradime
+    *expr_node = new_node;  // nahradime
   }
-
-  if (expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
-    ExprNode* new_node = NULL;  // pro novy uzel
-    ErrorCode error_code =
-        ast_expr_create_int_to_double(expr_node->data.kind_binary.right_operand, &new_node);
-    if (error_code != ERR_OK) {
-      return error_code;
-    }
-    expr_node->data.kind_binary.right_operand = new_node;  // nahradime
-  }
-
   return ERR_OK;
 }
 
@@ -126,11 +114,20 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
     }
 
     // int a double = double, double a int = double
-    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
-        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
-      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) {
+      error_code = int_to_double(
+          &expr_node->data.kind_binary.left_operand);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_DOUBLE;
+      return ERR_OK;
+    }
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+      error_code = int_to_double(
+          &expr_node->data.kind_binary.right_operand);  // musi byt stejne pro generator
       if (error_code != ERR_OK) {
         return error_code;
       }
@@ -156,11 +153,20 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
     }
 
     // int a double = bool, double a int = bool
-    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
-        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
-      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) {
+      error_code = int_to_double(
+          &expr_node->data.kind_binary.left_operand);  // musi byt stejne pro generator
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+      error_code = int_to_double(
+          &expr_node->data.kind_binary.right_operand);  // musi byt stejne pro generator
       if (error_code != ERR_OK) {
         return error_code;
       }
@@ -189,11 +195,18 @@ static ErrorCode analyze_binary(ExprNode* expr_node, SymTable* table) {
     }
 
     // int a double = bool, double a int = bool
-    if ((expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) ||
-        (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
-         expr_node->data.kind_binary.right_operand->type == TYPE_INT)) {
-      error_code = int_to_double(expr_node);  // musi byt stejne pro generator
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_INT &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_DOUBLE) {
+      error_code = int_to_double(&expr_node->data.kind_binary.left_operand);
+      if (error_code != ERR_OK) {
+        return error_code;
+      }
+      expr_node->type = TYPE_BOOLEAN;
+      return ERR_OK;
+    }
+    if (expr_node->data.kind_binary.left_operand->type == TYPE_DOUBLE &&
+        expr_node->data.kind_binary.right_operand->type == TYPE_INT) {
+      error_code = int_to_double(&expr_node->data.kind_binary.right_operand);
       if (error_code != ERR_OK) {
         return error_code;
       }
@@ -282,7 +295,7 @@ static ErrorCode analyze_variable(ExprNode* expr_node, SymTable* table) {
  *         ERR_UNDEF if the function is not defined,
  *         ERR_ARGS on invalid argument list count, argument count or argument type,
  *         ERR_TYPE if return type could not be resolved,
- *         ERR_INTERNAL on allocation failure
+ *         ERR_INTERNAL on alloc failure
  */
 static ErrorCode analyze_call(ExprNode* expr_node, SymTable* table) {
   Symbol* found_sym = NULL;  // pro nalezeny symbol
@@ -323,13 +336,10 @@ static ErrorCode analyze_call(ExprNode* expr_node, SymTable* table) {
       // konverze int to double pri predani argumentu
       if (expr_node->data.kind_call.arg_lists[i].arguments[j]->type == TYPE_INT &&
           found_sym->data.func.param_lists.lists[i].params[j].type == TYPE_DOUBLE) {
-        ExprNode* new_node = NULL;  // pro novy uzel
-        error_code = ast_expr_create_int_to_double(
-            expr_node->data.kind_call.arg_lists[i].arguments[j], &new_node);
+        error_code = int_to_double(&expr_node->data.kind_call.arg_lists[i].arguments[j]);
         if (error_code != ERR_OK) {
           return error_code;
         }
-        expr_node->data.kind_call.arg_lists[i].arguments[j] = new_node;
         continue;  // preskocime
       }
 
