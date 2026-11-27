@@ -61,7 +61,8 @@ typedef enum BuiltinId {
   BI_STRLENGTH,
   BI_SUBSTR,
   BI_ORD,
-  BI_CHR
+  BI_CHR,
+  BI_FLOOR
 } BuiltinId;
 
 /** @brief function-specific symbol data */
@@ -109,7 +110,7 @@ typedef struct SymTable SymTable;
 /* ==== Lifecycle functions ==== */
 
 /**
- * @brief creates a symbol table with an empty global scope
+ * @brief creates a symbol table with an initialized global scope and builtins+valmems inserted
  * @param[out] out_table pointer to the new table
  * @return ERR_OK on success, ERR_INTERNAL on alloc failure
  */

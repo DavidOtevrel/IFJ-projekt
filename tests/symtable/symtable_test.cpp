@@ -147,6 +147,110 @@ TEST(SymTableLifeCycleTest, CreateInsertsAllBuiltinsIntoGlobalScope) {
   symtable_destroy(table);
 }
 
+TEST(SymTableLifeCycleTest, CreateInsertsAllValmemExtensionsIntoGlobalScope) {
+  struct ExpectedValmem {
+    DataType recv_type;
+    const char* name;
+    const char* mangled_name;
+    BuiltinId id;
+    DataType return_type;
+  };
+
+  SymTable* table = nullptr;
+  ASSERT_EQ(symtable_create(&table), ERR_OK);
+  ASSERT_NE(table, nullptr);
+  EXPECT_EQ(symtable_current_func(table), nullptr);
+
+  const std::vector<ExpectedValmem> expected_valmem = {
+      {TYPE_INT, "toString", "__ext$int_toString", BI_TOSTR, TYPE_STRING},
+      {TYPE_DOUBLE, "toString", "__ext$double_toString", BI_TOSTR, TYPE_STRING},
+      {TYPE_STRING, "toString", "__ext$string_toString", BI_TOSTR, TYPE_STRING},
+      {TYPE_BOOLEAN, "toString", "__ext$boolean_toString", BI_TOSTR, TYPE_STRING},
+      {TYPE_UNIT, "toString", "__ext$unit_toString", BI_TOSTR, TYPE_STRING},
+      {TYPE_DOUBLE, "toInt", "__ext$double_toInt", BI_TOINT, TYPE_INT},
+      {TYPE_DOUBLE, "floor", "__ext$double_floor", BI_FLOOR, TYPE_DOUBLE},
+      {TYPE_STRING, "length", "__ext$string_length", BI_STRLENGTH, TYPE_INT},
+  };
+
+  for (const auto& expected : expected_valmem) {
+    SCOPED_TRACE(expected.mangled_name);
+
+    // 1. Must be found via extension lookup, NOT in the variable namespace
+    Symbol* ext_sym = nullptr;
+    ASSERT_EQ(symtable_find_ext(table, expected.recv_type, expected.name, &ext_sym), ERR_OK);
+    ASSERT_NE(ext_sym, nullptr);
+
+    Symbol* var_sym = nullptr;
+    EXPECT_EQ(symtable_lookup_var(table, expected.name, &var_sym), ERR_UNDEF);
+    EXPECT_EQ(var_sym, nullptr);
+
+    // 2. Verify basic Symbol & FuncData metadata
+    EXPECT_EQ(ext_sym->kind, SYM_FUNC);
+    ASSERT_NE(ext_sym->name, nullptr);
+    EXPECT_STREQ(ext_sym->name, expected.mangled_name);
+    EXPECT_EQ(ext_sym->data.func.builtin, expected.id);
+    EXPECT_EQ(ext_sym->data.func.return_type, expected.return_type);
+    EXPECT_TRUE(ext_sym->data.func.return_explicit);
+    EXPECT_FALSE(ext_sym->data.func.is_main);
+    EXPECT_TRUE(ext_sym->data.func.is_extension);
+    EXPECT_EQ(ext_sym->data.func.analysis_state, ANALYSIS_DONE);
+
+    // 3. Verify extension receiver metadata
+    EXPECT_EQ(ext_sym->data.func.receiver.type, expected.recv_type);
+    EXPECT_NE(ext_sym->data.func.receiver.name, nullptr);
+
+    // 4. VALMEM members are parameterless (called without parentheses -> 0 param lists)
+    EXPECT_EQ(ext_sym->data.func.param_lists.list_count, 0u);
+    EXPECT_EQ(ext_sym->data.func.param_lists.lists, nullptr);
+
+    // 5. Attempting to redefine a built-in VALMEM member must fail with ERR_REDEF
+    Symbol* redef_sym = nullptr;
+    EXPECT_EQ(symtable_add_ext(table, "v", expected.recv_type, expected.name, expected.return_type,
+                               &redef_sym),
+              ERR_REDEF);
+    EXPECT_EQ(redef_sym, nullptr);
+  }
+
+  // VALMEM members must not be exposed as standalone global functions (except regular builtin toInt)
+  Symbol* fn_sym = nullptr;
+  EXPECT_EQ(symtable_lookup_func(table, "toString", &fn_sym), ERR_UNDEF);
+  EXPECT_EQ(fn_sym, nullptr);
+  EXPECT_EQ(symtable_lookup_func(table, "floor", &fn_sym), ERR_UNDEF);
+  EXPECT_EQ(fn_sym, nullptr);
+  EXPECT_EQ(symtable_lookup_func(table, "length", &fn_sym), ERR_UNDEF);
+  EXPECT_EQ(fn_sym, nullptr);
+
+  Symbol* builtin_to_int = nullptr;
+  Symbol* ext_to_int = nullptr;
+  ASSERT_EQ(symtable_lookup_func(table, "toInt", &builtin_to_int), ERR_OK);
+  ASSERT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "toInt", &ext_to_int), ERR_OK);
+  EXPECT_NE(builtin_to_int, ext_to_int);
+  EXPECT_FALSE(builtin_to_int->data.func.is_extension);
+  EXPECT_TRUE(ext_to_int->data.func.is_extension);
+
+  // Type-specific VALMEM members must not be registered on other receiver types
+  Symbol* missing = nullptr;
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, "toInt", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_STRING, "toInt", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_BOOLEAN, "toInt", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_UNIT, "toInt", &missing), ERR_UNDEF);
+
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, "floor", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_STRING, "floor", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_BOOLEAN, "floor", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_UNIT, "floor", &missing), ERR_UNDEF);
+
+  EXPECT_EQ(symtable_find_ext(table, TYPE_INT, "length", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_DOUBLE, "length", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_BOOLEAN, "length", &missing), ERR_UNDEF);
+  EXPECT_EQ(symtable_find_ext(table, TYPE_UNIT, "length", &missing), ERR_UNDEF);
+
+  // Verify table is still strictly in the single global scope
+  EXPECT_EQ(symtable_scope_pop(table), ERR_INTERNAL);
+
+  symtable_destroy(table);
+}
+
 /* ======== insert+lookup ======== */
 TEST_F(SymTableTest, InsertReturnsInitializedVariableSymbol) {
   Symbol* func = nullptr;

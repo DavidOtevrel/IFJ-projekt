@@ -166,6 +166,34 @@ static ErrorCode insert_builtins(SymTable* table) {
     func_sym->data.func.analysis_state = ANALYSIS_DONE;
   }
 
+  // insert members (Valmem)
+  static const struct {
+    DataType recv_type;
+    const char* name;
+    DataType ret;
+    BuiltinId id;
+  } valmems[] = {
+      {TYPE_INT, "toString", TYPE_STRING, BI_TOSTR},
+      {TYPE_DOUBLE, "toString", TYPE_STRING, BI_TOSTR},
+      {TYPE_STRING, "toString", TYPE_STRING, BI_TOSTR},
+      {TYPE_BOOLEAN, "toString", TYPE_STRING, BI_TOSTR},
+      {TYPE_UNIT, "toString", TYPE_STRING, BI_TOSTR},
+      {TYPE_DOUBLE, "toInt", TYPE_INT, BI_TOINT},
+      {TYPE_DOUBLE, "floor", TYPE_DOUBLE, BI_FLOOR},
+      {TYPE_STRING, "length", TYPE_INT, BI_STRLENGTH},
+  };
+
+  // insert members (Valmem)
+  for (size_t i = 0; i < sizeof(valmems) / sizeof(valmems[0]); i++) {
+    Symbol* mem_sym = NULL;
+    ErrorCode err = symtable_add_ext(table, "value", valmems[i].recv_type, valmems[i].name,
+                                     valmems[i].ret, &mem_sym);
+    if (err != ERR_OK) return err;
+
+    mem_sym->data.func.builtin = valmems[i].id;
+    mem_sym->data.func.analysis_state = ANALYSIS_DONE;
+  }
+
   return ERR_OK;
 }
 
@@ -679,6 +707,7 @@ static const char* ext_receiver_type_str(DataType type) {
     case TYPE_BOOLEAN:
       return "boolean";
     case TYPE_UNIT:
+      return "unit";
     case TYPE_UNKNOWN:
     case TYPE_ANY:
     default:
@@ -708,8 +737,7 @@ ErrorCode symtable_add_ext(SymTable* table, const char* recv_name, DataType recv
                            const char* name, DataType return_type, Symbol** out_symbol) {
   if (out_symbol) *out_symbol = NULL;
   if (!table || !recv_name || !name) return ERR_INTERNAL;
-  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_UNIT || recv_type == TYPE_ANY)
-    return ERR_TYPE;  //unsupported types
+  if (recv_type == TYPE_UNKNOWN || recv_type == TYPE_ANY) return ERR_TYPE;  //unsupported types
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);
@@ -745,8 +773,8 @@ ErrorCode symtable_find_ext(const SymTable* table, DataType recv_type, const cha
                             Symbol** out_symbol) {
   if (out_symbol) *out_symbol = NULL;
   if (!table || !name) return ERR_INTERNAL;
-  if (recv_type == TYPE_UNIT || recv_type == TYPE_ANY) return ERR_TYPE;  // unsupported types
-  if (recv_type == TYPE_UNKNOWN) return ERR_UNDEF;                       // type not yet resolved
+  if (recv_type == TYPE_ANY) return ERR_TYPE;       // unsupported type
+  if (recv_type == TYPE_UNKNOWN) return ERR_UNDEF;  // type not yet resolved
 
   // generate mangled name
   char* mangled_name = get_mangled_ext_name(recv_type, name);
@@ -821,6 +849,8 @@ static const char* convert_builtin_id_enum(BuiltinId builtin) {
       return "BI_ORD";
     case BI_CHR:
       return "BI_CHR";
+    case BI_FLOOR:
+      return "BI_FLOOR";
   }
   return "<INVALID_BUILTIN_ID>";
 }
