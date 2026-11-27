@@ -5,14 +5,17 @@
  * @brief recursive descent (LL) parser, one static function per nonterminal of the LL grammar
  * @author Johana Zatloukalova (xzatloj00)
  *
- * Rule numbers in the comments refer to LL_gramatika_IFJ26 (rules 1-58, basic language only).
+ * Rule numbers in the comments refer to the LL grammar of IFJ26 (rules 1-47).
+ * Expressions (<expr>, including function calls) are parsed by expression_syntactic().
  *
  * How the next token is read (EOLRule, see scanner.h):
  *  - EOL_EXPR is the default, a line end after an operand or ')' is returned as TOKEN_EOL,
  *  - EOL_REQUIRED after '*' of the import (the line must end there),
- *  - EOL_OPTIONAL after '@main' (eol_opt) and after '=', then, else, do. A block starts on the
+ *  - EOL_OPTIONAL after '@main' (eol_opt) and after then, do. A block starts on the
  *    next line, so the scanner skips the line end and returns TOKEN_INDENT directly
  *    (the EOL in 'block -> EOL INDENT ...' is the skipped line end).
+ *  - EOL_BODY after '=' and 'else', the line end decides between a block and the rest of
+ *    the line (an expression or 'if').
  */
 
 #include "statement_syntactic.h"
@@ -119,6 +122,7 @@ static ErrorCode add_expr_stmt(Block *block, ExprNode *expr, int line) {
 
 static ErrorCode parse_block(Parser *p, Block **out);
 static ErrorCode parse_stmt_list(Parser *p, Block *block);
+static ErrorCode parse_if(Parser *p, Block *block);
 
 /* HELPER RULES */
 
@@ -138,7 +142,7 @@ static ErrorCode parse_prolog(Parser *p) {
   return expect(p, TOKEN_EOL, EOL_EXPR, "end of line expected", NULL);
 }
 
-/** @brief type -> Int | Double | String | Unit (rules 19-22) */
+/** @brief type -> Int | Double | String | Unit | Boolean (rules 19-22, 41) */
 static ErrorCode parse_type(Parser *p, DataType *out) {
   Token t = take(p, EOL_EXPR);
   TokenType type = t.type;
@@ -157,8 +161,11 @@ static ErrorCode parse_type(Parser *p, DataType *out) {
     case TOKEN_KW_UNIT:
       *out = TYPE_UNIT;
       return ERR_OK;
+    case TOKEN_KW_BOOLEAN:  // rule 41
+      *out = TYPE_BOOLEAN;
+      return ERR_OK;
     default:
-      return syntax_error(line, "type expected (Int, Double, String or Unit)");
+      return syntax_error(line, "type expected (Int, Double, String, Unit or Boolean)");
   }
 }
 
@@ -198,6 +205,22 @@ static ErrorCode parse_params(Parser *p, ParamList *list) {
   }
 }
 
+/**
+ * @brief param_groups -> LPAR params RPAR param_groups | eps (rules 46, 47)
+ *
+ * On an error the caller frees the lists parsed so far with paramlists_destroy().
+ */
+static ErrorCode parse_param_groups(Parser *p, ParamLists *lists) {
+  while (peek_type(p) == TOKEN_LPAR) {  // rule 46 (rule 47: eps)
+    ParamList *list = NULL;             // points into lists, valid until the next group is added
+    TRY(expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL));
+    TRY(paramlists_add_empty(lists, &list));
+    TRY(parse_params(p, list));
+    TRY(expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL));
+  }
+  return ERR_OK;
+}
+
 /** @brief ret_type_opt -> COLON type | eps (rules 17, 18); TYPE_UNKNOWN if it is not written */
 static ErrorCode parse_ret_type(Parser *p, DataType *out) {
   *out = TYPE_UNKNOWN;
@@ -208,138 +231,11 @@ static ErrorCode parse_ret_type(Parser *p, DataType *out) {
   return parse_type(p, out);
 }
 
-/** @brief term -> IDENTIFIER | INT_LIT | DOUBLE_LIT | STRING_LIT | LPAR RPAR (rules 54-58) */
-static ErrorCode parse_term(Parser *p, ExprNode **out) {
-  *out = NULL;
-  Token t = take(p, EOL_EXPR);
-  ErrorCode err = ERR_OK;
-  switch (t.type) {
-    case TOKEN_IDENTIFIER:
-      err = ast_expr_create_variable(t.str, t.line, out);
-      break;
-    case TOKEN_INT_LITERAL:
-      err = ast_expr_create_int(t.value.i, t.line, out);
-      break;
-    case TOKEN_DOUBLE_LITERAL:
-      err = ast_expr_create_double(t.value.d, t.line, out);
-      break;
-    case TOKEN_STRING_LITERAL:
-      err = ast_expr_create_string(t.str, t.line, out);
-      break;
-    case TOKEN_LPAR:
-      err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected, only '()' is a term", NULL);
-      if (err == ERR_OK) {
-        err = ast_expr_create_unit(t.line, out);
-      }
-      break;
-    default:
-      err = syntax_error(t.line, "argument expected (identifier, literal or '()')");
-      break;
-  }
-  free_token(&t);
-  return err;
-}
-
 /**
- * @brief args -> term arg_list | eps (rules 48, 49)
- *        arg_list -> COMMA arg_tail | eps (rules 50, 51)
- *        arg_tail -> term arg_list | eps (rules 52, 53)
- *
- * On an error the caller frees the arguments parsed so far with ast_arglist_destroy().
- */
-static ErrorCode parse_args(Parser *p, ArgList *args) {
-  if (peek_type(p) == TOKEN_RPAR) {  // rule 49
-    return ERR_OK;
-  }
-
-  for (;;) {
-    ExprNode *term = NULL;
-    TRY(parse_term(p, &term));  // rules 48, 52
-    ErrorCode err = ast_arglist_add(args, term);
-    if (err != ERR_OK) {
-      ast_expr_destroy(term);
-      return err;
-    }
-
-    if (peek_type(p) != TOKEN_COMMA) {  // rule 51
-      return ERR_OK;
-    }
-    TRY(expect(p, TOKEN_COMMA, EOL_EXPR, "',' expected", NULL));  // rule 50
-    if (peek_type(p) == TOKEN_RPAR) {                             // rule 53: a comma before ')'
-      return ERR_OK;
-    }
-  }
-}
-
-/** @brief Call 'LPAR args RPAR' of the function with the given name (rules 42, 46). */
-static ErrorCode parse_call(Parser *p, const char *name, int line, ExprNode **out) {
-  *out = NULL;
-  ArgList args;
-  memset(&args, 0, sizeof args);
-
-  ErrorCode err = expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL);
-  if (err == ERR_OK) {
-    err = parse_args(p, &args);
-  }
-  if (err == ERR_OK) {
-    err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
-  }
-  if (err != ERR_OK) {
-    ast_arglist_destroy(&args);
-    return err;
-  }
-
-  ArgList *lists = NULL;
-  int list_count = 0;
-  err = ast_arglists_add(&lists, &list_count, args);
-  if (err != ERR_OK) {
-    ast_arglist_destroy(&args);
-    return err;
-  }
-
-  err = ast_expr_create_call(name, lists, list_count, line, out);
-  if (err != ERR_OK) {
-    ast_arglists_destroy(lists, list_count);
-  }
-  return err;
-}
-
-/**
- * @brief expr_or_call -> IDENTIFIER id_expr_or_call_tail | expr_not_id (rules 44, 45)
- *        id_expr_or_call_tail -> LPAR args RPAR | expr_after_id (rules 46, 47)
- *
- * @param[in,out] p parser
- * @param[out] out call or expression
- *
- * @return ERR_OK, ERR_SYNTAX or ERR_INTERNAL
- */
-static ErrorCode parse_expr_or_call(Parser *p, ExprNode **out) {
-  *out = NULL;
-
-  Token first = peek_token(p->input, p->rule);
-  if (first.type != TOKEN_IDENTIFIER) {  // rule 45
-    free_token(&first);
-    return expression_syntactic(p->input, out);
-  }
-
-  ExprNode *id = NULL;  // rule 44
-  ErrorCode err = ast_expr_create_variable(first.str, first.line, &id);
-  free_token(&first);
-  TRY(err);
-
-  err = expression_syntactic(p->input, out);              // rule 47
-  if (err == ERR_SYNTAX && peek_type(p) == TOKEN_LPAR) {  // rule 46
-    err = parse_call(p, id->data.kind_variable.name, id->line, out);
-  }
-  ast_expr_destroy(id);
-  return err;
-}
-
-/**
- * @brief func_body -> expr_or_call EOL | block (rules 23, 24)
+ * @brief func_body -> expr EOL | block (rules 23, 24)
  *
  * A one-line body is wrapped in a block with one STMT_EXPR. The next token is read with
- * EOL_OPTIONAL (set by '='), so the line end of a block is skipped and INDENT follows.
+ * EOL_BODY (set by '='), so a line end tells that a block follows.
  *
  * @param[in,out] p parser
  * @param[out] out body of the function
@@ -357,7 +253,7 @@ static ErrorCode parse_func_body(Parser *p, Block **out) {
   // rule 23, the expression is read with EOL_EXPR from now on
   p->rule = EOL_EXPR;
   ExprNode *expr = NULL;
-  TRY(parse_expr_or_call(p, &expr));
+  TRY(expression_syntactic(p->input, &expr));
 
   ErrorCode err = expect(p, TOKEN_EOL, EOL_EXPR, "end of line expected after the expression", NULL);
   if (err != ERR_OK) {
@@ -402,7 +298,7 @@ static ErrorCode parse_block(Parser *p, Block **out) {
   return ERR_OK;
 }
 
-/** @brief val / var: simple_stmt -> (KW_VAL | KW_VAR) IDENTIFIER ret_type_opt ASSIGN expr_or_call (rules 34, 35) */
+/** @brief val / var: simple_stmt -> (KW_VAL | KW_VAR) IDENTIFIER ret_type_opt ASSIGN expr (rules 34, 35) */
 static ErrorCode parse_var_def(Parser *p, Block *block) {
   Token kw = take(p, EOL_EXPR);
   bool is_mutable = (kw.type == TOKEN_KW_VAR);
@@ -419,7 +315,7 @@ static ErrorCode parse_var_def(Parser *p, Block *block) {
     err = expect(p, TOKEN_ASSIGN, EOL_EXPR, "'=' expected", NULL);
   }
   if (err == ERR_OK) {
-    err = parse_expr_or_call(p, &init);
+    err = expression_syntactic(p->input, &init);
   }
   if (err == ERR_OK) {
     StmtNode *stmt = NULL;
@@ -434,7 +330,7 @@ static ErrorCode parse_var_def(Parser *p, Block *block) {
   return err;
 }
 
-/** @brief simple_stmt -> KW_RETURN return_tail (rule 36); return_tail -> expr_or_call | eps (rules 39, 40) */
+/** @brief simple_stmt -> KW_RETURN return_tail (rule 36); return_tail -> expr | eps (rules 39, 40) */
 static ErrorCode parse_return(Parser *p, Block *block) {
   Token kw = take(p, EOL_EXPR);
   int line = kw.line;
@@ -443,7 +339,7 @@ static ErrorCode parse_return(Parser *p, Block *block) {
   ExprNode *value = NULL;
   TokenType type = peek_type(p);
   if (type != TOKEN_SEMICOLON && type != TOKEN_EOL) {  // rule 40: eps
-    TRY(parse_expr_or_call(p, &value));                // rule 39
+    TRY(expression_syntactic(p->input, &value));       // rule 39
   }
 
   StmtNode *stmt = NULL;
@@ -456,23 +352,23 @@ static ErrorCode parse_return(Parser *p, Block *block) {
 }
 
 /**
- * @brief simple_stmt -> IDENTIFIER id_stmt_tail (rule 37)
- *        id_stmt_tail -> ASSIGN expr_or_call | LPAR args RPAR | expr_after_id (rules 41-43)
+ * @brief simple_stmt -> IDENTIFIER ASSIGN expr | expr (rules 37, 38), both start with IDENTIFIER
  *
- * The identifier and the rest are read by parse_expr_or_call() (rules 42, 43). A lone variable
- * followed by '=' is the target of an assignment (rule 41).
+ * The identifier stays in the scanner and is read by expression_syntactic(), which stops
+ * before '='. A lone variable followed by '=' is the target of an assignment (rule 37),
+ * anything else is an expression statement (rule 38).
  */
 static ErrorCode parse_id_stmt(Parser *p, Block *block) {
   ExprNode *expr = NULL;
-  TRY(parse_expr_or_call(p, &expr));  // rules 42, 43
+  TRY(expression_syntactic(p->input, &expr));
   int line = expr->line;
 
-  if (expr->kind == KIND_VARIABLE && peek_type(p) == TOKEN_ASSIGN) {  // rule 41
+  if (expr->kind == KIND_VARIABLE && peek_type(p) == TOKEN_ASSIGN) {  // rule 37
     ExprNode *value = NULL;
     StmtNode *stmt = NULL;
     ErrorCode err = expect(p, TOKEN_ASSIGN, EOL_EXPR, "'=' expected", NULL);
     if (err == ERR_OK) {
-      err = parse_expr_or_call(p, &value);
+      err = expression_syntactic(p->input, &value);
     }
     if (err == ERR_OK) {
       err = ast_stmt_create_assign(expr->data.kind_variable.name, value, line, &stmt);
@@ -486,17 +382,17 @@ static ErrorCode parse_id_stmt(Parser *p, Block *block) {
     return err;
   }
 
-  return add_expr_stmt(block, expr, line);
+  return add_expr_stmt(block, expr, line);  // rule 38
 }
 
-/** @brief simple_stmt -> expr_not_id (rule 38), parsed by expression_syntactic() */
+/** @brief simple_stmt -> expr (rule 38), the expression does not start with an identifier */
 static ErrorCode parse_expr_stmt(Parser *p, Block *block) {
   ExprNode *expr = NULL;
   TRY(expression_syntactic(p->input, &expr));
   return add_expr_stmt(block, expr, expr->line);
 }
 
-/** @brief simple_stmt -> val | var | return | id ... | expr_not_id (rules 34-38) */
+/** @brief simple_stmt -> val | var | return | id = expr | expr (rules 34-38) */
 static ErrorCode parse_simple_stmt(Parser *p, Block *block) {
   switch (peek_type(p)) {
     case TOKEN_KW_VAL:  // rule 34
@@ -504,13 +400,16 @@ static ErrorCode parse_simple_stmt(Parser *p, Block *block) {
       return parse_var_def(p, block);
     case TOKEN_KW_RETURN:  // rule 36
       return parse_return(p, block);
-    case TOKEN_IDENTIFIER:  // rule 37
+    case TOKEN_IDENTIFIER:  // rules 37, 38
       return parse_id_stmt(p, block);
     case TOKEN_INT_LITERAL:  // rule 38
     case TOKEN_DOUBLE_LITERAL:
     case TOKEN_STRING_LITERAL:
     case TOKEN_LPAR:
     case TOKEN_MINUS:
+    case TOKEN_NOT:
+    case TOKEN_KW_TRUE:
+    case TOKEN_KW_FALSE:
       return parse_expr_stmt(p, block);
     default: {
       Token t = take(p, p->rule);
@@ -521,7 +420,41 @@ static ErrorCode parse_simple_stmt(Parser *p, Block *block) {
   }
 }
 
-/** @brief line -> if expr then block else block (rule 30) */
+/**
+ * @brief else_part -> KW_ELSE else_tail | eps (rules 42, 43)
+ *        else_tail -> block | KW_IF expr KW_THEN block else_part (rules 44, 45)
+ *
+ * A missing else is stored as an empty block, 'else if' as a block with one if statement.
+ *
+ * @param[in,out] p parser
+ * @param[out] out else branch
+ *
+ * @return ERR_OK, ERR_SYNTAX or ERR_INTERNAL
+ */
+static ErrorCode parse_else_part(Parser *p, Block **out) {
+  *out = NULL;
+  if (peek_type(p) != TOKEN_KW_ELSE) {  // rule 43: eps
+    return ast_block_create(out);
+  }
+  TRY(expect(p, TOKEN_KW_ELSE, EOL_BODY, "'else' expected", NULL));  // rule 42
+
+  if (peek_type(p) != TOKEN_KW_IF) {  // rule 44
+    TRY(expect(p, TOKEN_EOL, EOL_EXPR, "end of line or 'if' expected after 'else'", NULL));
+    return parse_block(p, out);
+  }
+
+  Block *block = NULL;  // rule 45
+  TRY(ast_block_create(&block));
+  ErrorCode err = parse_if(p, block);
+  if (err != ERR_OK) {
+    ast_block_destroy(block);
+    return err;
+  }
+  *out = block;
+  return ERR_OK;
+}
+
+/** @brief line -> if expr then block else_part (rule 30), also used for 'else if' (rule 45) */
 static ErrorCode parse_if(Parser *p, Block *block) {
   Token kw = take(p, EOL_EXPR);
   int line = kw.line;
@@ -539,10 +472,7 @@ static ErrorCode parse_if(Parser *p, Block *block) {
     err = parse_block(p, &then_block);
   }
   if (err == ERR_OK) {
-    err = expect(p, TOKEN_KW_ELSE, EOL_OPTIONAL, "'else' expected", NULL);
-  }
-  if (err == ERR_OK) {
-    err = parse_block(p, &else_block);
+    err = parse_else_part(p, &else_block);
   }
   if (err == ERR_OK) {
     StmtNode *stmt = NULL;
@@ -620,10 +550,10 @@ static ErrorCode parse_stmt_list(Parser *p, Block *block) {
 /* PROGRAM RULES */
 
 /**
- * @brief func_def -> main_opt KW_DEF IDENTIFIER LPAR params RPAR ret_type_opt ASSIGN func_body
+ * @brief func_def -> main_opt KW_DEF IDENTIFIER param_groups ret_type_opt ASSIGN func_body
  *        (rules 5-9)
  *
- * The parameter list and the body are built first and handed over to the function when it is
+ * The parameter lists and the body are built first and handed over to the function when it is
  * created, so each part is freed on its own if something fails.
  *
  * @param[in,out] p parser
@@ -649,21 +579,11 @@ static ErrorCode parse_func_def(Parser *p, Program *program) {
 
   ParamLists lists;
   memset(&lists, 0, sizeof lists);
-  ParamList *list = NULL;  // points into lists
   DataType return_type = TYPE_UNKNOWN;
   Block *body = NULL;
   FuncDef *func = NULL;
 
-  ErrorCode err = expect(p, TOKEN_LPAR, EOL_EXPR, "'(' expected", NULL);
-  if (err == ERR_OK) {
-    err = paramlists_add_empty(&lists, &list);
-  }
-  if (err == ERR_OK) {
-    err = parse_params(p, list);
-  }
-  if (err == ERR_OK) {
-    err = expect(p, TOKEN_RPAR, EOL_EXPR, "')' expected", NULL);
-  }
+  ErrorCode err = parse_param_groups(p, &lists);
   if (err == ERR_OK) {
     err = parse_ret_type(p, &return_type);
   }
