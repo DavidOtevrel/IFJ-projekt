@@ -18,15 +18,33 @@ enum {
 };
 
 static int label_counter = 0;
+static DataType current_return_type = TYPE_UNKNOWN;
 
 static void codegen_gen_defvar(const char* var);
+static ErrorCode codegen_generate_builtin(ExprNode* node);
 
 // Deklarace globálních proměnných pro konkatenaci řetězců
 // Funkce musí být zavolaná jednou na začátku programu (aby byly proměnné dostupné při každém použití CONCAT)
-void codegen_init_concat_vars(void) {
+static void codegen_init_concat_vars(void) {
   codegen_gen_defvar("GF@concat_left");
   codegen_gen_defvar("GF@concat_right");
   codegen_gen_defvar("GF@concat_result");
+}
+
+// Deklarace pomocné proměnné do které se pomocí POP uloží hodnota výrazu, kterou už dále nepotřebujeme používat
+// Funkce musí být zavolaná jednou na začátku programu
+static void codegen_init_discarded_expr_value(void) { codegen_gen_defvar("GF@discard"); }
+
+// Deklarace globální pomocné proměnné pro built-in funkce
+// Funkce musí být zavolaná jednou na začátku programu
+void codegen_init_builtin_vars(void) {
+  codegen_gen_defvar("GF@builtin_tmp");
+  codegen_gen_defvar("GF@builtin_string");
+  codegen_gen_defvar("GF@builtin_index");
+  codegen_gen_defvar("GF@builtin_length");
+  codegen_gen_defvar("GF@builtin_start");
+  codegen_gen_defvar("GF@builtin_end");
+  codegen_gen_defvar("GF@builtin_result");
 }
 
 static void codegen_gen_pushs(
@@ -57,7 +75,38 @@ static void codegen_gen_nots(void) { printf("NOTS\n"); }
 
 static void codegen_gen_int2floats(void) { printf("INT2FLOATS\n"); }
 
-static void codegen_gen_variable(const char* name, int id) { printf("PUSHS LF@%s$%d\n", name, id); }
+static void codegen_gen_float2ints(void) { printf("FLOAT2INTS\n"); }
+
+// Funkce vrátí jméno proměnné
+static char* codegen_get_var_name(const char* name, int id) {
+  int length = snprintf(NULL, 0, "LF@%s$%d", name, id);  // Vypočítá délku výsledného řetězce
+  if (length < 0) {
+    fprintf(stderr, "Codegen error: failed to calculate variable name length\n");
+    return NULL;
+  }
+
+  char* var = malloc((size_t)length + 1);  // +1 kvůli \0
+  if (var == NULL) {
+    fprintf(stderr, "Codegen error: failed to allocate memory for variable name\n");
+    return NULL;
+  }
+
+  snprintf(var, (size_t)length + 1, "LF@%s$%d", name,
+           id);  // Zapíše výsledný řetězec do alokované paměti
+  return var;
+}
+
+static ErrorCode codegen_gen_variable(const char* name, int id) {
+  char* var = codegen_get_var_name(name, id);
+
+  if (var == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  codegen_gen_pushs(var);
+  free(var);
+  return ERR_OK;
+}
 
 static void codegen_gen_string(const char* string) { printf("PUSHS string@%s\n", string); }
 
@@ -95,23 +144,96 @@ static void codegen_gen_int2strs(void) { printf("INT2STRS\n"); }
 
 static void codegen_gen_float2strs(void) { printf("FLOAT2STRS\n"); }
 
+static void codegen_gen_function_label(const char* name) { printf("LABEL %s\n", name); }
+
+static void codegen_gen_exit(int symb) { printf("EXIT int@%d\n", symb); }
+
+static void codegen_gen_int2chars(void) { printf("INT2CHARS\n"); }
+
+static void codegen_gen_strlen(const char* var, const char* symb) {
+  printf("STRLEN %s %s\n", var, symb);
+}
+
+static void codegen_gen_write(const char* symb) { printf("WRITE %s\n", symb); }
+
+static void codegen_gen_read(const char* var, const char* type) {
+  printf("READ %s %s\n", var, type);
+}
+
+static void codegen_gen_stri2int(const char* var, const char* string, const char* index) {
+  printf("STRI2INT %s %s %s\n", var, string, index);
+}
+
+static void codegen_gen_move(const char* var, const char* symb) {
+  printf("MOVE %s %s\n", var, symb);
+}
+
+static void codegen_gen_getchar(const char* var, const char* string, const char* index) {
+  printf("GETCHAR %s %s %s\n", var, string, index);
+}
+
+static void codegen_gen_add(const char* var, const char* symb1, const char* symb2) {
+  printf("ADD %s %s %s\n", var, symb1, symb2);
+}
+
+static void codegen_gen_bool2strs(void) {
+  int id = ++label_counter;
+  codegen_gen_bool(true);
+  codegen_gen_jumpifeqs("true_value", id);
+
+  codegen_gen_string("false");
+  codegen_gen_jump("end", id);
+
+  codegen_gen_label("true_value", id);
+  codegen_gen_string("true");
+
+  codegen_gen_label("end", id);
+}
+
 // Zavolá funkci codegen_generate_expression pro všechny argumenty volané funkce zleva doprava
-static void codegen_gen_call_arguments(ExprNode* node) {
+static ErrorCode codegen_gen_call_arguments(ExprNode* node) {
   if (node->kind == KIND_CALL) {
     for (int i = 0; i < node->data.kind_call.arg_list_count; i++) {
       ArgList* list = &node->data.kind_call.arg_lists[i];
 
       for (int j = 0; j < list->argument_count; j++) {
-        codegen_generate_expression(list->arguments[j]);
+        ErrorCode err = codegen_generate_expression(list->arguments[j]);
+
+        if (err != ERR_OK) {
+          return err;
+        }
       }
     }
   }
+
+  return ERR_OK;
 }
 
+static ErrorCode codegen_gen_member_arguments(ExprNode* node) {
+  if (node->kind == KIND_MEMBER) {
+    for (int i = 0; i < node->data.kind_member.arg_list_count; i++) {
+      ArgList* list = &node->data.kind_member.arg_lists[i];
+
+      for (int j = 0; j < list->argument_count; j++) {
+        ErrorCode err = codegen_generate_expression(list->arguments[j]);
+
+        if (err != ERR_OK) {
+          return err;
+        }
+      }
+    }
+  }
+
+  return ERR_OK;
+}
+
+
 // Funkce pro generování výrazů
-void codegen_generate_expression(ExprNode* node) {
+ErrorCode codegen_generate_expression(ExprNode* node) {
+  ErrorCode err;
   if (node == NULL) {
-    return;
+    fprintf(stderr, "Codegen error: invalid expression node\n");
+    return ERR_INTERNAL;
   }
 
   if (node->kind == KIND_UNARY) {
@@ -124,32 +246,44 @@ void codegen_generate_expression(ExprNode* node) {
         codegen_gen_pushs("float@0x0p+0");
       } else {
         fprintf(stderr, "Codegen error: unsupported negation type\n");
-        exit(ERR_INTERNAL);
+        return ERR_INTERNAL;
       }
 
-      codegen_generate_expression(node->data.kind_unary.operand);
+      err = codegen_generate_expression(node->data.kind_unary.operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_subs();
 
     } else if (op == OP_NOT) {
-      codegen_generate_expression(node->data.kind_unary.operand);
+      err = codegen_generate_expression(node->data.kind_unary.operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_nots();
     } else {
       fprintf(stderr, "Codegen error: unsupported unary operator\n");
-      exit(ERR_INTERNAL);
+      return ERR_INTERNAL;
     }
   }
 
-  if (node->kind == KIND_BINARY) {
+  else if (node->kind == KIND_BINARY) {
     Operator op = node->data.kind_binary.op;
 
     if (op == OP_AND) {
       int id = ++label_counter;
 
-      codegen_generate_expression(node->data.kind_binary.left_operand);
+      err = codegen_generate_expression(node->data.kind_binary.left_operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_bool(false);
       codegen_gen_jumpifeqs("and_false", id);
 
-      codegen_generate_expression(node->data.kind_binary.right_operand);
+      err = codegen_generate_expression(node->data.kind_binary.right_operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_jump("and_end", id);
 
       codegen_gen_label("and_false", id);
@@ -157,17 +291,23 @@ void codegen_generate_expression(ExprNode* node) {
 
       codegen_gen_label("and_end", id);
 
-      return;
+      return ERR_OK;
     }
 
     if (op == OP_OR) {
       int id = ++label_counter;
 
-      codegen_generate_expression(node->data.kind_binary.left_operand);
+      err = codegen_generate_expression(node->data.kind_binary.left_operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_bool(true);
       codegen_gen_jumpifeqs("or_true", id);
 
-      codegen_generate_expression(node->data.kind_binary.right_operand);
+      err = codegen_generate_expression(node->data.kind_binary.right_operand);
+      if (err != ERR_OK) {
+        return err;
+      }
       codegen_gen_jump("or_end", id);
 
       codegen_gen_label("or_true", id);
@@ -175,11 +315,17 @@ void codegen_generate_expression(ExprNode* node) {
 
       codegen_gen_label("or_end", id);
 
-      return;
+      return ERR_OK;
     }
 
-    codegen_generate_expression(node->data.kind_binary.left_operand);
-    codegen_generate_expression(node->data.kind_binary.right_operand);
+    err = codegen_generate_expression(node->data.kind_binary.left_operand);
+    if (err != ERR_OK) {
+        return err;
+      }
+    err = codegen_generate_expression(node->data.kind_binary.right_operand);
+    if (err != ERR_OK) {
+        return err;
+      }
 
     switch (op) {
       case OP_ADD:
@@ -194,7 +340,7 @@ void codegen_generate_expression(ExprNode* node) {
           codegen_gen_pushs("GF@concat_result");
         } else {
           fprintf(stderr, "Codegen error: unsupported addition type\n");
-          exit(ERR_INTERNAL);
+          return ERR_INTERNAL;
         }
         break;
 
@@ -213,7 +359,7 @@ void codegen_generate_expression(ExprNode* node) {
           codegen_gen_divs();
         } else {
           fprintf(stderr, "Codegen error: unsupported division type\n");
-          exit(ERR_INTERNAL);
+          return ERR_INTERNAL;
         }
         break;
 
@@ -246,59 +392,55 @@ void codegen_generate_expression(ExprNode* node) {
 
       default:
         fprintf(stderr, "Codegen error: unsupported operator\n");
-        exit(ERR_INTERNAL);
+        return ERR_INTERNAL;
     }
   }
 
-  if (node->kind == KIND_VARIABLE) {
+  else if (node->kind == KIND_VARIABLE) {
     // LF@<name>$<unique_id>
 
     Symbol* sym = node->data.kind_variable.sym;
 
     if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
       fprintf(stderr, "Codegen error: invalid variable symbol\n");
-      exit(ERR_INTERNAL);
+      return ERR_INTERNAL;
     }
 
     const char* name = sym->name;
     int unique_id = sym->data.var.unique_id;
 
-    codegen_gen_variable(name, unique_id);
+    err = codegen_gen_variable(name, unique_id);
+    if (err != ERR_OK) {
+      return err;
+    }
   }
 
-  if (node->kind == KIND_STRING) {
+  else if (node->kind == KIND_STRING) {
     // string@<string>
 
     const char* string_ifj26 = node->data.kind_string.string_start;
 
     if (string_ifj26 == NULL) {
       fprintf(stderr, "Codegen error: invalid string\n");
-      exit(ERR_INTERNAL);
+      return ERR_INTERNAL;
     }
 
-    char string_ifjcode26[strlen(string_ifj26) * 4 + 1];  // +1 kvůli \0
-    int idx = 0;
+    printf("PUSHS string@");
 
-    for (size_t i = 0; i < strlen(string_ifj26); i++) {
+    for (size_t i = 0; string_ifj26[i] != '\0'; i++) {
       unsigned char c = (unsigned char)string_ifj26[i];
 
+      // Generování escape sekvence pro znaky s ASCII kódem 000–032, 035 a 092 ve tvaru \xyz, kde xyz je dekadické číslo v rozmezí 000–255
       if (c <= 32 || c == 35 || c == 92) {
-        string_ifjcode26[idx] = '\\';
-        string_ifjcode26[idx + 1] = '0';
-        string_ifjcode26[idx + 2] = '0' + (c - (c % 10)) / 10;
-        string_ifjcode26[idx + 3] = '0' + (c % 10);
-        idx += 4;
+        printf("\\%03u", (unsigned int)c);
       } else {
-        string_ifjcode26[idx] = c;
-        idx++;
+        putchar(c);
       }
     }
-    string_ifjcode26[idx] = '\0';
-
-    codegen_gen_string(string_ifjcode26);
+      putchar('\n');
   }
 
-  if (node->kind == KIND_BOOL) {
+  else if (node->kind == KIND_BOOL) {
     if (node->data.kind_bool.truth_value) {
       codegen_gen_pushs("bool@true");
     } else {
@@ -306,7 +448,7 @@ void codegen_generate_expression(ExprNode* node) {
     }
   }
 
-  if (node->kind == KIND_INT) {
+  else if (node->kind == KIND_INT) {
     // např. int@5
 
     long long value = node->data.kind_int.value;
@@ -316,7 +458,7 @@ void codegen_generate_expression(ExprNode* node) {
     codegen_gen_pushs(operand);
   }
 
-  if (node->kind == KIND_DOUBLE) {
+  else if (node->kind == KIND_DOUBLE) {
     // např.  float@0x1.2666666666666p+0
 
     double value = node->data.kind_double.value;
@@ -326,68 +468,186 @@ void codegen_generate_expression(ExprNode* node) {
     codegen_gen_pushs(operand);
   }
 
-  if (node->kind == KIND_INT_TO_DOUBLE) {
-    codegen_generate_expression(node->data.kind_int_to_double.integer);
+  else if (node->kind == KIND_INT_TO_DOUBLE) {
+    err = codegen_generate_expression(node->data.kind_int_to_double.integer);
+    if (err != ERR_OK) {
+      return err;
+    }
     codegen_gen_int2floats();
   }
 
-  if (node->kind == KIND_IF) {
+  else if (node->kind == KIND_IF) {
     int id = ++label_counter;
 
-    codegen_generate_expression(node->data.kind_if.condition);
+    err = codegen_generate_expression(node->data.kind_if.condition);
+    if (err != ERR_OK) {
+      return err;
+    }
     codegen_gen_bool(false);
     codegen_gen_jumpifeqs("else", id);
 
-    codegen_generate_expression(node->data.kind_if.then_expr);
+    err = codegen_generate_expression(node->data.kind_if.then_expr);
+    if (err != ERR_OK) {
+      return err;
+    }
     codegen_gen_jump("end_if", id);
 
     codegen_gen_label("else", id);
-    codegen_generate_expression(node->data.kind_if.else_expr);
+    err = codegen_generate_expression(node->data.kind_if.else_expr);
+    if (err != ERR_OK) {
+      return err;
+    }
 
     codegen_gen_label("end_if", id);
   }
 
-  if (node->kind == KIND_CALL) {
-    const char* label = node->data.kind_call.sym->data.func.label;
+  else if (node->kind == KIND_CALL) {
+    Symbol* sym = node->data.kind_call.sym;
 
-    codegen_gen_call_arguments(node);
+    if (sym == NULL || sym->kind != SYM_FUNC) {
+      fprintf(stderr, "Codegen error: invalid function symbol\n");
+      return ERR_INTERNAL;
+    }
 
-    codegen_gen_call(label);
+    BuiltinId builtin = sym->data.func.builtin;
+
+    err = codegen_gen_call_arguments(node);
+    if (err != ERR_OK) {
+      return err;
+    }
+
+    if (builtin == BI_NONE) {
+      const char* label = node->data.kind_call.sym->data.func.label;
+      codegen_gen_call(label);
+
+    } else {
+      err = codegen_generate_builtin(node);
+      if (err != ERR_OK) {
+        return err;
+      }
+    }
   }
 
-  if (node->kind == KIND_INTERP_STRING) {
+  else if (node->kind == KIND_MEMBER) {
+    MemberVariant variant = node->data.kind_member.variant;
+    Symbol* sym = node->data.kind_member.sym;
+
+    err = codegen_generate_expression(node->data.kind_member.receiver);
+    if (err != ERR_OK) {
+      return err;
+    }
+
+    switch (variant) {
+      case MEMBER_TOSTRING: {
+        const ExprNode* arg = node->data.kind_member.receiver;
+
+        if (arg->type == TYPE_INT) {
+          codegen_gen_int2strs();
+        } else if (arg->type == TYPE_DOUBLE) {
+          codegen_gen_float2strs();
+        } else if (arg->type == TYPE_BOOLEAN) {
+          codegen_gen_bool2strs();
+        } else if (arg->type == TYPE_STRING) {
+          // String už je řetězec, nemusí se převádět
+        } else if (arg->type == TYPE_UNIT) {
+          codegen_gen_pops("GF@discard");
+          codegen_gen_string("()");
+        } else {
+          fprintf(stderr, "Codegen error: unsupported argument type for toStr\n");
+          return ERR_INTERNAL;
+        }
+
+        break;
+      }
+
+      case MEMBER_TOINT:
+        codegen_gen_float2ints();
+        break;
+
+      case MEMBER_FLOOR: {
+        int id = ++label_counter;
+        codegen_gen_pops("GF@builtin_tmp");
+        codegen_gen_pushs("GF@builtin_tmp");
+
+        codegen_gen_float2ints();
+        codegen_gen_int2floats();
+
+        codegen_gen_pops("GF@builtin_result");
+        codegen_gen_pushs("GF@builtin_result");
+        codegen_gen_pushs("GF@builtin_tmp");
+        codegen_gen_gts();
+        codegen_gen_pushs("bool@false");
+        codegen_gen_jumpifeqs("floor_end", id);
+
+        codegen_gen_pushs("GF@builtin_result");
+        codegen_gen_pushs("float@0x1p+0");
+        codegen_gen_subs();
+
+        codegen_gen_pops("GF@builtin_result");
+
+        codegen_gen_label("floor_end", id);
+        codegen_gen_pushs("GF@builtin_result");
+        break;
+      }
+
+      case MEMBER_LENGTH:
+        codegen_gen_pops("GF@builtin_tmp");
+        codegen_gen_strlen("GF@builtin_tmp", "GF@builtin_tmp");
+        codegen_gen_pushs("GF@builtin_tmp");
+        break;
+
+      case MEMBER_EXTENSION: {
+        if (sym == NULL || sym->kind != SYM_FUNC || sym->data.func.label == NULL) {
+          fprintf(stderr, "Codegen error: invalid extension method symbol\n");
+          return ERR_INTERNAL;
+        }
+
+        err = codegen_gen_member_arguments(node);
+        if (err != ERR_OK) {
+          return err;
+        }
+
+        const char* label = sym->data.func.label;
+        codegen_gen_call(label);
+
+        break;
+      }
+
+      default:
+        fprintf(stderr, "Codegen error: unsupported member variant\n");
+        return ERR_INTERNAL;
+    }
+  }
+
+  else if (node->kind == KIND_INTERP_STRING) {
     int count = node->data.kind_interp_string.part_count;
     ExprNode** parts = node->data.kind_interp_string.parts;
 
     if (count == 0) {
       codegen_gen_string("");
-      return;
+      return ERR_OK;
     }
 
     for (int i = 0; i < count; i++) {
-      codegen_generate_expression(parts[i]);
+      err = codegen_generate_expression(parts[i]);
+      if (err != ERR_OK) {
+        return err;
+      }
 
       if (parts[i]->type == TYPE_INT) {
         codegen_gen_int2strs();
       } else if (parts[i]->type == TYPE_DOUBLE) {
         codegen_gen_float2strs();
       } else if (parts[i]->type == TYPE_BOOLEAN) {
-        int id = ++label_counter;
-        codegen_gen_bool(true);
-        codegen_gen_jumpifeqs("true_value", id);
-
-        codegen_gen_string("false");
-        codegen_gen_jump("end", id);
-
-        codegen_gen_label("true_value", id);
-        codegen_gen_string("true");
-
-        codegen_gen_label("end", id);
+        codegen_gen_bool2strs();
       } else if (parts[i]->type == TYPE_STRING) {
         // String už je řetězec, nemusí se převádět
+      } else if (parts[i]->type == TYPE_UNIT) {
+        codegen_gen_pops("GF@discard");
+        codegen_gen_string("()");
       } else {
         fprintf(stderr, "Codegen error: unsupported interpolation type\n");
-        exit(ERR_INTERNAL);
+        return ERR_INTERNAL;
       }
 
       if (i > 0) {
@@ -400,4 +660,534 @@ void codegen_generate_expression(ExprNode* node) {
       }
     }
   }
+
+  else if (node->kind == KIND_UNIT) {
+    codegen_gen_pushs("nil@nil");
+    return ERR_OK;
+  }
+
+  else {
+    fprintf(stderr, "Codegen error: unsupported expression kind\n");
+    return ERR_INTERNAL;
+  }
+
+  return ERR_OK;
+}
+
+// Funkce pro generování příkazů
+ErrorCode codegen_generate_statement(StmtNode* node) {
+  ErrorCode err;
+  if (node == NULL) {
+    fprintf(stderr, "Codegen error: invalid statement node\n");
+    return ERR_INTERNAL;
+  }
+
+  if (node->kind == STMT_VAR_DEF) {  // Uloží výraz do nové proměnné
+    const Symbol* sym = node->data.stmt_var_def.sym;
+
+    if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
+      fprintf(stderr, "Codegen error: invalid variable symbol\n");
+      return ERR_INTERNAL;
+    }
+
+    char* var = codegen_get_var_name(sym->name, sym->data.var.unique_id);
+    if (var == NULL) {
+      return ERR_INTERNAL;
+    }
+
+    err = codegen_generate_expression(node->data.stmt_var_def.init);
+    if (err != ERR_OK) {
+      free(var);
+      return err;
+    }
+    codegen_gen_pops(var);
+
+    free(var);
+  }
+
+  else if (node->kind == STMT_ASSIGN) {  // Uloží výraz do existující proměnné
+    const Symbol* sym = node->data.stmt_assign.sym;
+
+    if (sym == NULL || sym->name == NULL || sym->kind != SYM_VAR) {
+      fprintf(stderr, "Codegen error: invalid variable symbol\n");
+      return ERR_INTERNAL;
+    }
+
+    char* var = codegen_get_var_name(sym->name, sym->data.var.unique_id);
+    if (var == NULL) {
+      return ERR_INTERNAL;
+    }
+
+    err = codegen_generate_expression(node->data.stmt_assign.value);
+    if (err != ERR_OK) {
+      free(var);
+      return err;
+    }
+
+    codegen_gen_pops(var);
+
+    free(var);
+  }
+
+  else if (node->kind ==
+           STMT_EXPR) {  // Vyhodnotí výraz, jehož hodnotu nepotřebujeme uložit (výsledek se zahodí)
+    ExprNode* expr = node->data.stmt_expr.expr;
+
+    err = codegen_generate_expression(expr);
+    if (err != ERR_OK) {
+      return err;
+    }
+    codegen_gen_pops("GF@discard");
+  }
+
+  else if (node->kind == STMT_RETURN) {
+    ExprNode* value = node->data.stmt_return.value;
+
+    if (value != NULL) {
+      err = codegen_generate_expression(value);
+      if (err != ERR_OK) {
+        return err;
+      }
+
+      if (current_return_type == TYPE_UNIT && value->type != TYPE_UNIT) {
+        codegen_gen_pops("GF@discard");
+        codegen_gen_pushs("nil@nil");
+      }
+    } else {
+      codegen_gen_pushs("nil@nil");
+    }
+
+    codegen_gen_popframe();
+    codegen_gen_return();
+  }
+
+  else if (node->kind == STMT_IF) {
+    int id = ++label_counter;
+
+    err = codegen_generate_expression(node->data.stmt_if.condition);
+    if (err != ERR_OK) {
+      return err;
+    }
+    codegen_gen_bool(false);
+    codegen_gen_jumpifeqs("else", id);
+
+    err = codegen_generate_block(node->data.stmt_if.then_block);
+    if (err != ERR_OK) {
+      return err;
+    }
+    codegen_gen_jump("end_if", id);
+
+    codegen_gen_label("else", id);
+    err = codegen_generate_block(node->data.stmt_if.else_block);
+    if (err != ERR_OK) {
+      return err;
+    }
+
+    codegen_gen_label("end_if", id);
+  }
+
+  else if (node->kind == STMT_WHILE) {
+    int id = ++label_counter;
+
+    codegen_gen_label("while_start", id);
+
+    err = codegen_generate_expression(node->data.stmt_while.condition);
+    if (err != ERR_OK) {
+      return err;
+    }
+    codegen_gen_bool(false);
+    codegen_gen_jumpifeqs("while_end", id);
+
+    err = codegen_generate_block(node->data.stmt_while.body);
+    if (err != ERR_OK) {
+      return err;
+    }
+    codegen_gen_jump("while_start", id);
+
+    codegen_gen_label("while_end", id);
+  }
+
+  else {
+    fprintf(stderr, "Codegen error: unsupported statement kind\n");
+    return ERR_INTERNAL;
+  }
+
+  return ERR_OK;
+}
+
+// Funkce pro generování bloků
+ErrorCode codegen_generate_block(Block* block) {
+  if (block == NULL) {
+    return ERR_OK;
+  }
+
+  for (int i = 0; i < block->statement_count; i++) {
+    ErrorCode err = codegen_generate_statement(block->statements[i]);
+    if (err != ERR_OK) {
+      return err;
+    }
+  }
+
+  return ERR_OK;
+}
+
+// Funkce pro generování funkcí
+ErrorCode codegen_generate_function(FuncDef* func) {
+  ErrorCode err;
+  if (func == NULL || func->sym == NULL || func->sym->kind != SYM_FUNC) {
+    fprintf(stderr, "Codegen error: invalid function symbol\n");
+    return ERR_INTERNAL;
+  }
+
+  FuncData func_data = func->sym->data.func;
+  const char* label = func_data.label;
+
+  // Generování návěští funkce
+  codegen_gen_function_label(label);
+
+  // Generování rámce funkce
+  codegen_gen_createframe();
+  codegen_gen_pushframe();
+
+  // Deklarace lokálních proměnných
+  for (size_t i = 0; i < func_data.local_count; i++) {
+    Symbol* local = func_data.locals[i];
+    const char* name = local->name;
+    int id = local->data.var.unique_id;
+
+    char* var = codegen_get_var_name(name, id);
+    if (var == NULL) {
+      return ERR_INTERNAL;
+    }
+    codegen_gen_defvar(var);
+    free(var);
+  }
+
+  // Parametry funkce (POPS parametrů v opačném pořadí)
+  for (size_t i = func_data.local_count; i > 0; i--) {
+    Symbol* local = func_data.locals[i - 1];
+
+    if (local->data.var.is_param) {
+      const char* name = local->name;
+      int id = local->data.var.unique_id;
+
+      char* var = codegen_get_var_name(name, id);
+      if (var == NULL) {
+        return ERR_INTERNAL;
+      }
+      codegen_gen_pops(var);
+      free(var);
+    }
+  }
+
+  // Generování těla funkce
+  current_return_type = func_data.return_type;
+  for (int i = 0; i < func->body->statement_count; i++) {
+    StmtNode* stmt = func->body->statements[i];
+    if (i == func->body->statement_count - 1 && stmt->kind == STMT_EXPR &&
+        current_return_type !=
+            TYPE_UNIT) {  // Je to poslední příkaz && je to výraz && není Unit (vrací hodnotu)
+      // Implicitní návrat z funkce
+      err = codegen_generate_expression(stmt->data.stmt_expr.expr);
+      if (err != ERR_OK) {
+        return err;
+      }
+    } else {
+      err = codegen_generate_statement(stmt);
+      if (err != ERR_OK) {
+        return err;
+      }
+    }
+  }
+
+  if (current_return_type == TYPE_UNIT) {
+    codegen_gen_pushs("nil@nil");
+  }
+
+  // Obnovení rámce a návrat z funkce
+  codegen_gen_popframe();
+  codegen_gen_return();
+  return ERR_OK;
+}
+
+// Funkce pro vygenerování programu
+ErrorCode codegen_generate_program(Program* program) {
+  if (program == NULL) {
+    fprintf(stderr, "Codegen error: invalid program\n");
+    return ERR_INTERNAL;
+  }
+
+  // Hlavička IFJcode26
+  printf(".IFJcode26\n");
+
+  // Deklarace globálních proměnných
+  codegen_init_concat_vars();
+  codegen_init_discarded_expr_value();
+  codegen_init_builtin_vars();
+
+  // Vyhledávání a volání funkce main
+  bool main_found = false;
+  for (int i = 0; i < program->function_count; i++) {
+    if (program->functions[i]->is_main) {
+      main_found = true;
+
+      const char* label = program->functions[i]->sym->data.func.label;
+
+      codegen_gen_call(label);
+      break;
+    }
+  }
+
+  if (!main_found) {
+    fprintf(stderr, "Codegen error: missing main function\n");
+    return ERR_INTERNAL;
+  }
+
+  // Návrat z main
+  codegen_gen_pops("GF@discard");
+  codegen_gen_exit(0);
+
+  // Generování všech funkcí v programu
+  for (int i = 0; i < program->function_count; i++) {
+    ErrorCode err = codegen_generate_function(program->functions[i]);
+    if (err != ERR_OK) {
+      return err;
+    }
+  }
+
+  return ERR_OK;
+}
+
+// Funkce generuje vestavěné funkce
+static ErrorCode codegen_generate_builtin(ExprNode* node) {
+  BuiltinId builtin = node->data.kind_call.sym->data.func.builtin;
+
+  switch (builtin) {
+    case BI_PRINT: {
+      const ExprNode* arg = node->data.kind_call.arg_lists[0].arguments[0];
+
+      codegen_gen_pops("GF@builtin_tmp");
+
+      if (arg->type == TYPE_UNIT) {
+        codegen_gen_write("string@()");
+      } else {
+        codegen_gen_write("GF@builtin_tmp");
+      }
+
+      codegen_gen_pushs("nil@nil");
+      break;
+    }
+
+    case BI_READLINE:
+      codegen_gen_read("GF@builtin_tmp", "string");
+      codegen_gen_pushs("GF@builtin_tmp");
+      break;
+
+    case BI_READINT: {
+      int id = ++label_counter;
+      codegen_gen_read("GF@builtin_tmp", "int");
+
+      // Ošetření chybné hodnoty nil
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_pushs("nil@nil");
+      codegen_gen_jumpifeqs("readint_invalid", id);
+
+      // Ošetření hodnoty mimo rozsah (< -2147483648) (IFJ26 používá 32bitový int - rozsah -2147483648 až 2147483647)
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_pushs("int@-2147483648");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("readint_invalid", id);
+
+      // Ošetření hodnoty mimo rozsah (> 2147483647)
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_pushs("int@2147483647");
+      codegen_gen_gts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("readint_invalid", id);
+
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_jump("end", id);
+
+      // Neplatný vstup
+      codegen_gen_label("readint_invalid", id);
+      codegen_gen_pushs("int@0");
+
+      codegen_gen_label("end", id);
+      break;
+    }
+
+    case BI_READDOUBLE: {
+      int id = ++label_counter;
+      codegen_gen_read("GF@builtin_tmp", "float");
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_pushs("nil@nil");
+      codegen_gen_jumpifeqs("is_nil", id);
+
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_jump("end", id);
+
+      codegen_gen_label("is_nil", id);
+      codegen_gen_pushs("float@0x0p+0");
+
+      codegen_gen_label("end", id);
+      break;
+    }
+
+    case BI_READBOOLEAN:
+      codegen_gen_read("GF@builtin_tmp", "bool");
+      codegen_gen_pushs("GF@builtin_tmp");
+      break;
+
+    case BI_TOSTR: {
+      const ExprNode* arg = node->data.kind_call.arg_lists[0].arguments[0];
+
+      if (arg->type == TYPE_INT) {
+        codegen_gen_int2strs();
+      } else if (arg->type == TYPE_DOUBLE) {
+        codegen_gen_float2strs();
+      } else if (arg->type == TYPE_BOOLEAN) {
+        codegen_gen_bool2strs();
+      } else if (arg->type == TYPE_STRING) {
+        // String už je řetězec, nemusí se převádět
+      } else if (arg->type == TYPE_UNIT) {
+        codegen_gen_pops("GF@discard");
+        codegen_gen_string("()");
+      } else {
+        fprintf(stderr, "Codegen error: unsupported argument type for toStr\n");
+        return ERR_INTERNAL;
+      }
+
+      break;
+    }
+
+    case BI_TOINT:
+      codegen_gen_float2ints();
+      break;
+
+    case BI_STRLENGTH:
+      codegen_gen_pops("GF@builtin_tmp");
+      codegen_gen_strlen("GF@builtin_tmp", "GF@builtin_tmp");
+      codegen_gen_pushs("GF@builtin_tmp");
+      break;
+
+    case BI_SUBSTR: {
+      int id = ++label_counter;
+
+      codegen_gen_pops("GF@builtin_end");
+      codegen_gen_pops("GF@builtin_start");
+      codegen_gen_pops("GF@builtin_string");
+
+      // start < 0
+      codegen_gen_pushs("GF@builtin_start");
+      codegen_gen_pushs("int@0");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("substr_invalid", id);
+
+      // end < 0
+      codegen_gen_pushs("GF@builtin_end");
+      codegen_gen_pushs("int@0");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("substr_invalid", id);
+
+      // start > end
+      codegen_gen_pushs("GF@builtin_start");
+      codegen_gen_pushs("GF@builtin_end");
+      codegen_gen_gts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("substr_invalid", id);
+
+      // start >= strLength(value)
+      codegen_gen_pushs("GF@builtin_start");
+      codegen_gen_strlen("GF@builtin_length", "GF@builtin_string");
+      codegen_gen_pushs("GF@builtin_length");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@false");
+      codegen_gen_jumpifeqs("substr_invalid", id);
+
+      // end > strLength(value)
+      codegen_gen_pushs("GF@builtin_end");
+      codegen_gen_pushs("GF@builtin_length");
+      codegen_gen_gts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("substr_invalid", id);
+
+      // Hledání podřetězce
+      codegen_gen_move("GF@builtin_result", "string@");
+
+      codegen_gen_label("substr_loop", id);
+
+      codegen_gen_pushs("GF@builtin_start");
+      codegen_gen_pushs("GF@builtin_end");
+      codegen_gen_jumpifeqs("substr_done", id);
+
+      codegen_gen_getchar("GF@builtin_tmp", "GF@builtin_string", "GF@builtin_start");
+      codegen_gen_concat("GF@builtin_result", "GF@builtin_result", "GF@builtin_tmp");
+
+      codegen_gen_add("GF@builtin_start", "GF@builtin_start", "int@1");
+
+      codegen_gen_jump("substr_loop", id);
+
+      // Nevalidní subStr
+      codegen_gen_label("substr_invalid", id);
+      codegen_gen_exit(40);
+
+      codegen_gen_label("substr_done", id);
+      codegen_gen_pushs("GF@builtin_result");
+      break;
+    }
+
+    case BI_ORD: {
+      int id = ++label_counter;
+
+      codegen_gen_pops("GF@builtin_index");
+      codegen_gen_pops("GF@builtin_string");
+
+      // Zjištění délky řetězce
+      codegen_gen_strlen("GF@builtin_length", "GF@builtin_string");
+
+      // Ošetření prázdného řetězce
+      codegen_gen_pushs("GF@builtin_length");
+      codegen_gen_pushs("int@0");
+      codegen_gen_jumpifeqs("ord_invalid", id);
+
+      // Ošetření řetězce mimo rozsah (index < 0)
+      codegen_gen_pushs("GF@builtin_index");
+      codegen_gen_pushs("int@0");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@true");
+      codegen_gen_jumpifeqs("ord_invalid", id);
+
+      // Ošetření řetězce mimo rozsah (index >= délka řetězce)
+      codegen_gen_pushs("GF@builtin_index");
+      codegen_gen_pushs("GF@builtin_length");
+      codegen_gen_lts();
+      codegen_gen_pushs("bool@false");
+      codegen_gen_jumpifeqs("ord_invalid", id);
+
+      // Vrátí ASCII kód znaku na indexu
+      codegen_gen_stri2int("GF@builtin_tmp", "GF@builtin_string", "GF@builtin_index");
+      codegen_gen_pushs("GF@builtin_tmp");
+      codegen_gen_jump("ord_end", id);
+
+      // Nevalidní ord
+      codegen_gen_label("ord_invalid", id);
+      codegen_gen_pushs("int@-1");
+
+      codegen_gen_label("ord_end", id);
+      break;
+    }
+
+    case BI_CHR:
+      codegen_gen_int2chars();
+      break;
+
+    default:
+      fprintf(stderr, "Codegen error: unsupported built-in function\n");
+      return ERR_INTERNAL;
+  }
+
+  return ERR_OK;
 }

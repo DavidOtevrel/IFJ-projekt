@@ -940,23 +940,17 @@ TEST_F(VarDefinitions, ShadowingInitReadsOuterVariableBeforeInsertingInner) {
   VerifyVarExpr(read_after, outer_x->data.stmt_var_def.sym, TYPE_INT);
 }
 
-TEST_F(VarDefinitions, ShadowingParamInitReadsParamBeforeInsertingLocal) {
+TEST_F(VarDefinitions, ShadowingParamWithSelfInitInTopLevelBodyReturnsRedef) {
   AddFunc(make_minimal_main());
 
   ExprNode* read_param_p = make_var_expr("p");
   StmtNode* shadow_p =
       make_var_def(false, "p", TYPE_INT, make_binary_expr(OP_ADD, read_param_p, make_int_expr(1)));
-  ExprNode* read_local_p = make_var_expr("p");
   FuncDef* fn = make_func("inc", false, {{"p", TYPE_INT}}, TYPE_INT,
-                          make_block({shadow_p, make_expr_stmt(read_local_p)}));
+                          make_block({shadow_p, make_expr_stmt(make_var_expr("p"))}));
   AddFunc(fn);
 
-  ExpectSemanticOk();
-  ASSERT_EQ(fn->sym->data.func.local_count, 2u);
-  Symbol* param_sym = fn->sym->data.func.locals[0];
-  VerifyVarExpr(read_param_p, param_sym, TYPE_INT);
-  VerifyVarExpr(read_local_p, shadow_p->data.stmt_var_def.sym, TYPE_INT);
-  EXPECT_NE(param_sym, shadow_p->data.stmt_var_def.sym);
+  ExpectSemanticError(ERR_REDEF);
 }
 
 TEST_F(VarDefinitions, VariableNamesAreCaseSensitiveInSameBlock) {
@@ -1048,7 +1042,7 @@ TEST_F(VarDefinitions, RedefinitionInSameBlockReturnsRedef) {
   ExpectSemanticError(ERR_REDEF);
 }
 
-TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
+TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodyReturnsRedef) {
   AddFunc(make_minimal_main());
 
   StmtNode* shadow_p = make_var_def(true, "p", TYPE_STRING, make_string_expr("shadow"));
@@ -1057,20 +1051,7 @@ TEST_F(VarDefinitions, ShadowingFunctionParamInTopLevelBodySucceeds) {
       make_func("helper", false, {{"p", TYPE_INT}}, TYPE_UNIT, make_block({shadow_p, assign_p}));
   AddFunc(helper);
 
-  ExpectSemanticOk();
-  VerifyVarDefPostconditions(shadow_p, TYPE_STRING, true);
-
-  EXPECT_EQ(assign_p->data.stmt_assign.sym, shadow_p->data.stmt_var_def.sym);
-
-  ASSERT_NE(helper->sym, nullptr);
-  ASSERT_EQ(helper->sym->data.func.local_count, 2u);
-  Symbol* param_sym = helper->sym->data.func.locals[0];
-  ASSERT_NE(param_sym, nullptr);
-  EXPECT_TRUE(param_sym->data.var.is_param);
-  EXPECT_EQ(param_sym->data.var.type, TYPE_INT);
-  EXPECT_NE(shadow_p->data.stmt_var_def.sym, param_sym);
-  EXPECT_NE(assign_p->data.stmt_assign.sym, param_sym);
-  EXPECT_EQ(helper->sym->data.func.locals[1], shadow_p->data.stmt_var_def.sym);
+  ExpectSemanticError(ERR_REDEF);
 }
 
 TEST_F(VarDefinitions, ShadowingOuterVarInNestedBlocksSucceeds) {
@@ -2335,9 +2316,9 @@ TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsRejectIncompatible
   } bad_cases[] = {
       {OP_LT, TYPE_INT, TYPE_STRING},      {OP_LE, TYPE_STRING, TYPE_DOUBLE},
       {OP_GT, TYPE_UNIT, TYPE_UNIT},       {OP_GE, TYPE_BOOLEAN, TYPE_INT},
-      {OP_EQ, TYPE_INT, TYPE_STRING},      {OP_NE, TYPE_STRING, TYPE_UNIT},
-      {OP_EQ, TYPE_DOUBLE, TYPE_UNIT},     {OP_EQ, TYPE_BOOLEAN, TYPE_BOOLEAN},
-      {OP_NE, TYPE_BOOLEAN, TYPE_BOOLEAN},
+      {OP_LT, TYPE_BOOLEAN, TYPE_BOOLEAN}, {OP_EQ, TYPE_INT, TYPE_STRING},
+      {OP_NE, TYPE_STRING, TYPE_UNIT},     {OP_EQ, TYPE_DOUBLE, TYPE_UNIT},
+      {OP_EQ, TYPE_BOOLEAN, TYPE_INT},
   };
 
   for (const auto& c : bad_cases) {
@@ -2353,6 +2334,27 @@ TEST_F(ExpressionsInStatements, RelationalAndEqualityOperatorsRejectIncompatible
     SymTable* out = nullptr;
     EXPECT_EQ(statement_semantic(prog, &out), ERR_TYPE);
     EXPECT_EQ(out, nullptr);
+    if (out != nullptr) symtable_destroy(out);
+    ast_program_destroy(prog);
+  }
+}
+
+TEST_F(ExpressionsInStatements, EqualityOperatorsAcceptBooleans) {
+  for (auto op : {OP_EQ, OP_NE}) {
+    Program* prog = nullptr;
+    ASSERT_EQ(ast_program_create(&prog), ERR_OK);
+    ExprNode* cond =
+        make_binary_expr(op, make_typed_expr(TYPE_BOOLEAN), make_typed_expr(TYPE_BOOLEAN));
+    StmtNode* if_stmt = make_if(cond, make_block({make_expr_stmt(make_unit_expr())}),
+                                make_block({make_expr_stmt(make_unit_expr())}));
+    ASSERT_EQ(
+        ast_program_add_func(prog, make_func("main", true, {}, TYPE_UNIT, make_block({if_stmt}))),
+        ERR_OK);
+
+    SymTable* out = nullptr;
+    EXPECT_EQ(statement_semantic(prog, &out), ERR_OK);
+    EXPECT_NE(out, nullptr);
+    EXPECT_EQ(cond->type, TYPE_BOOLEAN);
     if (out != nullptr) symtable_destroy(out);
     ast_program_destroy(prog);
   }
